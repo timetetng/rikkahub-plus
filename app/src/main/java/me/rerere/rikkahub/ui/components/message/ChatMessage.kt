@@ -279,6 +279,18 @@ fun ChatMessage(
     }
 }
 
+/** 多气泡分隔符：模型输出中独占一行的 <<<MSG>>> 会被拆成多个气泡 */
+private const val MULTI_BUBBLE_MARKER = "<<<MSG>>>"
+
+private val MULTI_BUBBLE_REGEX = Regex(
+    "(?m)^[ \\t\\r]*${Regex.escape(MULTI_BUBBLE_MARKER)}[ \\t\\r]*$"
+)
+
+private fun splitMultiBubbles(text: String): List<String> =
+    text.split(MULTI_BUBBLE_REGEX)
+        .map { it.trim('\n', '\r') }
+        .filter { it.isNotBlank() }
+
 @OptIn(FlowPreview::class)
 @Composable
 private fun MessagePartsBlock(
@@ -418,16 +430,22 @@ private fun MessagePartsBlock(
                                 }
                             } else {
                                 if (settings.displaySetting.showAssistantBubble) {
-                                    Surface(
-                                        modifier = Modifier.animateContentSize(),
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                    ) {
-                                        Column(modifier = Modifier.padding(8.dp)) {
-                                            MarkdownBlock(
-                                                content = displayText(shownText, AssistantAffectScope.ASSISTANT),
-                                                onClickCitation = handleClickCitation,
-                                            )
+                                    val renderedText = displayText(shownText, AssistantAffectScope.ASSISTANT)
+                                    val bubbles = remember(renderedText) { splitMultiBubbles(renderedText) }
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        bubbles.fastForEach { segment ->
+                                            Surface(
+                                                modifier = Modifier.animateContentSize(),
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
+                                            ) {
+                                                Column(modifier = Modifier.padding(8.dp)) {
+                                                    MarkdownBlock(
+                                                        content = segment,
+                                                        onClickCitation = handleClickCitation,
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 } else {
