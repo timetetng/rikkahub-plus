@@ -14,6 +14,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "../..");
 const scenarioDir = path.join(__dirname, "scenarios");
 const expectedDir = path.join(root, "acp/src/test/resources/acp-conformance/expected");
+const scenarioResourceDir = path.join(root, "acp/src/test/resources/acp-conformance/scenarios");
 const check = process.argv.includes("--check");
 
 const core = createCore();
@@ -114,6 +115,7 @@ function stable(value) {
 }
 
 fs.mkdirSync(expectedDir, { recursive: true });
+fs.mkdirSync(scenarioResourceDir, { recursive: true });
 const scenarios = fs
   .readdirSync(scenarioDir)
   .filter((file) => file.endsWith(".json"))
@@ -121,7 +123,18 @@ const scenarios = fs
 
 let failed = 0;
 for (const file of scenarios) {
-  const scenario = JSON.parse(fs.readFileSync(path.join(scenarioDir, file), "utf8"));
+  const scenarioText = fs.readFileSync(path.join(scenarioDir, file), "utf8");
+  const scenario = JSON.parse(scenarioText);
+  const resourceDest = path.join(scenarioResourceDir, file);
+  if (check) {
+    const prevScenario = fs.existsSync(resourceDest) ? fs.readFileSync(resourceDest, "utf8") : "";
+    if (prevScenario !== scenarioText) {
+      console.error(`DIFF ${file}: scenario resource is stale`);
+      failed++;
+    }
+  } else {
+    fs.writeFileSync(resourceDest, scenarioText);
+  }
   let output;
   try {
     output = normalize(runScenario(scenario), scenario);

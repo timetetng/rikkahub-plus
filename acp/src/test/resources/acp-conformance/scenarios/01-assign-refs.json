@@ -1,0 +1,15 @@
+{
+  "name": "01-assign-refs",
+  "config": { "modelContextLimit": 200000 },
+  "messages": [
+    { "id": "u1", "role": "user", "contentType": "text", "text": "hello" },
+    { "id": "a1", "role": "assistant", "contentType": "text", "text": "hi" },
+    { "id": "u2", "role": "user", "contentType": "text", "text": "read file" },
+    { "id": "a2", "role": "assistant", "contentType": "tool-call", "toolName": "read", "toolCallId": "call-1", "text": "{\"path\":\"a.txt\"}" },
+    { "id": "t1", "role": "tool", "contentType": "tool-result", "toolName": "read", "toolCallId": "call-1", "text": "file body" },
+    { "id": "u3", "role": "user", "contentType": "text", "text": "done" }
+  ],
+  "steps": [
+    { "op": "processTurn", "tokenCount": 10000 }
+  ]
+}

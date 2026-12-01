@@ -1,0 +1,11 @@
+{
+  "name": "04-rule",
+  "config": { "modelContextLimit": 200000 },
+  "messages": [
+    { "id": "u1", "role": "user", "contentType": "text", "text": "remember this" }
+  ],
+  "steps": [
+    { "op": "rule", "text": "  always run tests before commit  " },
+    { "op": "rule", "text": "always run tests before commit" }
+  ]
+}
