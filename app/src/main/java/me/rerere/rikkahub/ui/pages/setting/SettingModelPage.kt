@@ -45,6 +45,7 @@ import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.OutlinedNumberInput
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -166,6 +167,48 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                 providers = settings.providers,
                 onSelect = { vm.updateSettings(settings.copy(compressModelId = it.id)) },
             )
+        }
+        item {
+            CardGroup(title = { Text(stringResource(R.string.setting_model_page_context_title)) }) {
+                item(
+                    headlineContent = { Text(stringResource(R.string.setting_model_page_show_context_meter)) },
+                    trailingContent = {
+                        Switch(
+                            checked = settings.showContextMeter,
+                            onCheckedChange = {
+                                vm.updateSettings(settings.copy(showContextMeter = it))
+                            }
+                        )
+                    },
+                )
+                item(
+                    headlineContent = { Text(stringResource(R.string.setting_model_page_context_window)) },
+                    supportingContent = { Text(stringResource(R.string.setting_model_page_context_window_desc)) },
+                    trailingContent = {
+                        OutlinedNumberInput(
+                            value = settings.contextWindowTokens,
+                            onValueChange = {
+                                vm.updateSettings(
+                                    settings.copy(contextWindowTokens = it.coerceIn(1_000, 2_000_000))
+                                )
+                            },
+                            modifier = Modifier.size(width = 120.dp, height = 56.dp),
+                        )
+                    },
+                )
+                item(
+                    headlineContent = { Text(stringResource(R.string.setting_model_page_auto_compress)) },
+                    supportingContent = { Text(stringResource(R.string.setting_model_page_auto_compress_desc)) },
+                    trailingContent = {
+                        Switch(
+                            checked = settings.contextCompressionEnabled,
+                            onCheckedChange = {
+                                vm.updateSettings(settings.copy(contextCompressionEnabled = it))
+                            }
+                        )
+                    },
+                )
+            }
         }
     }
 }

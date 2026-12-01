@@ -62,12 +62,20 @@ fun ChatMessageNerdLine(
                             )
                         },
                         content = {
-                            Text(text = "${usage.promptTokens.formatNumber()} tokens")
+                            // 整回合累计；跨工具轮次时标出调用次数
+                            Text(
+                                text = "${usage.promptTokens.formatNumber()} tokens" +
+                                    if (usage.calls > 1) " ×${usage.calls}" else ""
+                            )
                             // Cached tokens
                             if (usage.cachedTokens > 0) {
                                 Text(
                                     text = "(${message.usage?.cachedTokens?.formatNumber() ?: "0"} cached)"
                                 )
+                            }
+                            // 当前上下文占用（最近一次请求的 prompt 大小），压缩/上下文条的口径
+                            if (usage.contextTokens > 0 && usage.contextTokens != usage.promptTokens) {
+                                Text(text = "(ctx ${usage.contextTokens.formatNumber()})")
                             }
                         }
                     )

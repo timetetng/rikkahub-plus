@@ -187,6 +187,8 @@ dependencies {
     implementation(libs.haze.blur)
     implementation(libs.haze.blur.material3)
 
+    // token estimation (o200k_base)
+    implementation(libs.jtokkit)
     // koin
     implementation(platform(libs.koin.bom))
     implementation(libs.koin.android)

@@ -52,6 +52,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,7 +75,9 @@ import com.dokar.sonner.ToastType
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
@@ -92,12 +95,17 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getCurrentChatModel
+import me.rerere.ai.core.MessageRole
+import me.rerere.rikkahub.data.compression.CompressionStore
+import me.rerere.rikkahub.data.compression.TokenEstimator
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.ai.ChatInput
+import me.rerere.rikkahub.ui.components.ai.CompressionPanel
+import me.rerere.rikkahub.ui.components.ai.ContextMeter
 import me.rerere.rikkahub.ui.components.ai.FilesPicker
 import me.rerere.rikkahub.ui.components.ai.SearchMode
 import me.rerere.rikkahub.ui.components.ai.SlashVarOp
@@ -374,6 +382,31 @@ private fun ChatPageContent(
     val hazeState = rememberHazeState()
     val queuedInterjections by vm.queuedInterjections.collectAsStateWithLifecycle()
     val assistant = setting.getCurrentAssistant()
+
+    // 上下文条：有 provider usage 用真实值；否则异步估算（首次加载 jtokkit 不卡 UI）
+    val compressionStore: CompressionStore = koinInject()
+    var compressionState by remember(conversation.id) {
+        mutableStateOf(compressionStore.load(conversation.id))
+    }
+    var showCompressionPanel by remember { mutableStateOf(false) }
+    val lastUsage = remember(conversation.currentMessages) {
+        conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }?.usage
+    }
+    val realContextTokens = remember(lastUsage) {
+        lastUsage?.contextTokens?.takeIf { it > 0 }
+            ?: lastUsage?.promptTokens?.takeIf { it > 0 && lastUsage.calls <= 1 }
+    }
+    var estimatedTokens by remember { mutableIntStateOf(0) }
+    LaunchedEffect(conversation.id, conversation.currentMessages) {
+        estimatedTokens = withContext(Dispatchers.Default) {
+            TokenEstimator.estimateMessages(conversation.currentMessages)
+        }
+    }
+    val contextUsedTokens = realContextTokens ?: estimatedTokens
+    val savedTokens = remember(compressionState) {
+        compressionState.activeBlocks().sumOf { it.savingsTokens }
+    }
+
     var showFilesSheet by remember { mutableStateOf(false) }
     val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository) {
         assistant.workspaceId?.let { workspaceId ->
@@ -416,7 +449,17 @@ private fun ChatPageContent(
                 )
             },
             bottomBar = {
-                ChatInput(
+                Column {
+                    if (setting.showContextMeter) {
+                        ContextMeter(
+                            usedTokens = contextUsedTokens,
+                            windowTokens = setting.contextWindowTokens,
+                            savedTokens = savedTokens,
+                            estimated = realContextTokens == null,
+                            onClick = { showCompressionPanel = true },
+                        )
+                    }
+                    ChatInput(
                     state = inputState,
                     loading = loadingJob != null,
                     queuedMessages = queuedInterjections,
@@ -657,7 +700,8 @@ private fun ChatPageContent(
                     onMoreClick = {
                         showFilesSheet = true
                     },
-                )
+                    )
+                }
             },
         ) { innerPadding ->
             ChatList(
@@ -750,6 +794,24 @@ private fun ChatPageContent(
                 onDismiss = { showFilesSheet = false },
             )
         }
+
+        if (showCompressionPanel) {
+            CompressionPanel(
+                state = compressionState,
+                usedTokens = contextUsedTokens,
+                windowTokens = setting.contextWindowTokens,
+                onDecompress = { block ->
+                    compressionState = compressionStore.update(conversation.id) { state ->
+                        state.copy(
+                            blocks = state.blocks.map { existing ->
+                                if (existing.id == block.id) existing.copy(active = false) else existing
+                            }
+                        )
+                    }
+                },
+                onDismiss = { showCompressionPanel = false },
+            )
+        }
     }
 }
 
@@ -766,11 +828,9 @@ private fun ChatFilesPickerSheet(
     val toaster = LocalToaster.current
     val filesManager: FilesManager = koinInject()
     var showInjectionSheet by remember { mutableStateOf(false) }
-    var showCompressDialog by remember { mutableStateOf(false) }
 
     fun dismissAll() {
         showInjectionSheet = false
-        showCompressDialog = false
         onDismiss()
     }
 
@@ -924,9 +984,6 @@ private fun ChatFilesPickerSheet(
             state = inputState,
             assistant = assistant,
             mcpManager = vm.mcpManager,
-            onCompressContext = { additionalPrompt, targetTokens, keepRecentMessages ->
-                vm.handleCompressContext(additionalPrompt, targetTokens, keepRecentMessages)
-            },
             onUpdateAssistant = {
                 vm.updateSettings(
                     setting.copy(
@@ -946,8 +1003,6 @@ private fun ChatFilesPickerSheet(
             },
             showInjectionSheet = showInjectionSheet,
             onShowInjectionSheetChange = { showInjectionSheet = it },
-            showCompressDialog = showCompressDialog,
-            onShowCompressDialogChange = { showCompressDialog = it },
             onDismiss = { dismissAll() },
             onTakePic = onLaunchCamera,
             onPickImage = { imagePickerLauncher.launch("image/*") },

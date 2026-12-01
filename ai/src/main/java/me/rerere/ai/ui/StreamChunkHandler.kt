@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.accumulate
 import me.rerere.ai.core.merge
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.TextGenerationResult
@@ -330,7 +331,8 @@ fun List<UIMessage>.handleTextGenerationResult(
     } else {
         dropLast(1) + last().appendMessage(incoming).copy(
             modelId = model?.id ?: last().modelId,
-            usage = last().usage.merge(result.usage ?: TokenUsage()),
+            // 同角色续写 = 同一个回合内的下一次模型调用（工具循环）：用量要累计，不能覆盖。
+            usage = result.usage?.let { last().usage.accumulate(it) } ?: last().usage,
             finishedAt = incoming.finishedAt,
         ).finishReasoning()
     }

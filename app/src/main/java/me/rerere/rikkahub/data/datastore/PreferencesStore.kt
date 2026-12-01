@@ -105,6 +105,16 @@ class SettingsStore(
         val COMPRESS_MODEL = stringPreferencesKey("compress_model")
         val COMPRESS_PROMPT = stringPreferencesKey("compress_prompt")
 
+        // 上下文压缩 / 计量
+        val CONTEXT_WINDOW_TOKENS = intPreferencesKey("context_window_tokens")
+        val CONTEXT_COMPRESSION_ENABLED = booleanPreferencesKey("context_compression_enabled")
+        val COMPRESS_THRESHOLD_PERCENT = intPreferencesKey("compress_threshold_percent")
+        val COMPRESS_TARGET_PERCENT = intPreferencesKey("compress_target_percent")
+        val COMPRESS_KEEP_RECENT_MESSAGES = intPreferencesKey("compress_keep_recent_messages")
+        val COMPRESS_KEEP_RECENT_TOKENS = intPreferencesKey("compress_keep_recent_tokens")
+        val SHOW_CONTEXT_METER = booleanPreferencesKey("show_context_meter")
+        val EXPOSE_COMPRESSION_TOOLS = booleanPreferencesKey("expose_compression_tools")
+
         // 提供商
         val PROVIDERS = stringPreferencesKey("providers")
 
@@ -221,6 +231,14 @@ class SettingsStore(
                 ocrPrompt = preferences[OCR_PROMPT] ?: DEFAULT_OCR_PROMPT,
                 compressModelId = preferences[COMPRESS_MODEL]?.let { Uuid.parse(it) } ?: DEFAULT_AUTO_MODEL_ID,
                 compressPrompt = preferences[COMPRESS_PROMPT] ?: DEFAULT_COMPRESS_PROMPT,
+                contextWindowTokens = preferences[CONTEXT_WINDOW_TOKENS] ?: 200_000,
+                contextCompressionEnabled = preferences[CONTEXT_COMPRESSION_ENABLED] != false,
+                compressThresholdPercent = preferences[COMPRESS_THRESHOLD_PERCENT] ?: 80,
+                compressTargetPercent = preferences[COMPRESS_TARGET_PERCENT] ?: 50,
+                compressKeepRecentMessages = preferences[COMPRESS_KEEP_RECENT_MESSAGES] ?: 20,
+                compressKeepRecentTokens = preferences[COMPRESS_KEEP_RECENT_TOKENS] ?: 20_000,
+                showContextMeter = preferences[SHOW_CONTEXT_METER] != false,
+                exposeCompressionTools = preferences[EXPOSE_COMPRESSION_TOOLS] != false,
                 assistantId = preferences[SELECT_ASSISTANT]?.let { Uuid.parse(it) }
                     ?: DEFAULT_ASSISTANT_ID,
                 assistantTags = preferences[ASSISTANT_TAGS]?.let {
@@ -447,6 +465,14 @@ class SettingsStore(
             preferences[OCR_PROMPT] = settings.ocrPrompt
             preferences[COMPRESS_MODEL] = settings.compressModelId.toString()
             preferences[COMPRESS_PROMPT] = settings.compressPrompt
+            preferences[CONTEXT_WINDOW_TOKENS] = settings.contextWindowTokens
+            preferences[CONTEXT_COMPRESSION_ENABLED] = settings.contextCompressionEnabled
+            preferences[COMPRESS_THRESHOLD_PERCENT] = settings.compressThresholdPercent
+            preferences[COMPRESS_TARGET_PERCENT] = settings.compressTargetPercent
+            preferences[COMPRESS_KEEP_RECENT_MESSAGES] = settings.compressKeepRecentMessages
+            preferences[COMPRESS_KEEP_RECENT_TOKENS] = settings.compressKeepRecentTokens
+            preferences[SHOW_CONTEXT_METER] = settings.showContextMeter
+            preferences[EXPOSE_COMPRESSION_TOOLS] = settings.exposeCompressionTools
 
             preferences[PROVIDERS] = JsonInstant.encodeToString(settings.providers)
 
@@ -625,6 +651,15 @@ data class Settings(
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
     val compressModelId: Uuid = Uuid.random(),
     val compressPrompt: String = DEFAULT_COMPRESS_PROMPT,
+    // 上下文压缩：全局窗口默认 200K，阈值 80%，目标压到 50%
+    val contextWindowTokens: Int = 200_000,
+    val contextCompressionEnabled: Boolean = true,
+    val compressThresholdPercent: Int = 80,
+    val compressTargetPercent: Int = 50,
+    val compressKeepRecentMessages: Int = 20,
+    val compressKeepRecentTokens: Int = 20_000,
+    val showContextMeter: Boolean = true,
+    val exposeCompressionTools: Boolean = true,
     // 选中文字 → 「解释」的提示词（设置 → 模型 → 提示词 里可改）
     val selectionExplainPrompt: String = DEFAULT_SELECTION_EXPLAIN_PROMPT,
     val assistantId: Uuid = DEFAULT_ASSISTANT_ID,

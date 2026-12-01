@@ -37,6 +37,9 @@ import me.rerere.rikkahub.data.db.migrations.Migration_23_24
 import me.rerere.rikkahub.data.db.migrations.Migration_24_25
 import me.rerere.rikkahub.data.db.migrations.Migration_25_26
 import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.compression.CompressionEngine
+import me.rerere.rikkahub.data.compression.CompressionStore
+import java.io.File
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
 import me.rerere.search.SearchService
 import me.rerere.rikkahub.data.sync.S3Sync
@@ -205,12 +208,21 @@ val dataSourceModule = module {
     single { McpManager(settingsStore = get(), appScope = get(), filesManager = get(), appEventBus = get()) }
 
     single {
+        CompressionStore(File(get<Context>().filesDir, "compression"))
+    }
+
+    single {
+        CompressionEngine(get())
+    }
+
+    single {
         GenerationHandler(
             context = get(),
             providerManager = get(),
             json = get(),
             memoryRepo = get(),
             conversationRepo = get(),
+            compressionEngine = get(),
         )
     }
 

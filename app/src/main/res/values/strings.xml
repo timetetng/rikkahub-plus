@@ -263,6 +263,17 @@
   <string name="chat_page_compress_context">Compress History</string>
   <string name="chat_page_compress_context_desc">Compress the conversation into a summary to save tokens</string>
   <string name="chat_page_compress_context_title">Compress Conversation History</string>
+  <string name="context_meter_saved">%1$s compressed</string>
+  <string name="compression_panel_title">Context Compression</string>
+  <string name="compression_panel_empty">No compressed blocks yet</string>
+  <string name="compression_block_decompress">Decompress</string>
+  <string name="setting_model_page_context_title">Context</string>
+  <string name="setting_model_page_show_context_meter">Show context meter</string>
+  <string name="setting_model_page_context_window">Context window</string>
+  <string name="setting_model_page_context_window_desc">Tokens; default 200000</string>
+  <string name="setting_model_page_auto_compress">Auto compress</string>
+  <string name="setting_model_page_auto_compress_desc">At the threshold, summarize older messages (originals are kept)</string>
+  <string name="dialog_ok">OK</string>
   <string name="chat_page_compress_keep_recent">Keep recent messages</string>
   <string name="chat_page_compress_not_enough_messages">Not enough messages to compress. Reduce the number of messages to keep or add more messages.</string>
   <string name="chat_page_compress_target_tokens">Target Token Size</string>

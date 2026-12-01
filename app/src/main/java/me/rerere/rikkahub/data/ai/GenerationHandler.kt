@@ -32,6 +32,7 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.handleTextGenerationResult
 import me.rerere.ai.ui.limitContext
+import me.rerere.rikkahub.data.compression.CompressionEngine
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.MessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.OutputMessageTransformer
@@ -72,6 +73,7 @@ class GenerationHandler(
     private val json: Json,
     private val memoryRepo: MemoryRepository,
     private val conversationRepo: ConversationRepository,
+    private val compressionEngine: CompressionEngine,
 ) {
     fun generateText(
         settings: Settings,
@@ -553,7 +555,9 @@ class GenerationHandler(
         generationType: me.rerere.rikkahub.data.model.GenerationType = me.rerere.rikkahub.data.model.GenerationType.NORMAL,
         maxTokensOverride: Int? = null,
     ) {
-        val limitedChat = messages.limitContext(assistant.contextMessageLimit)
+        // 先应用压缩视图（非破坏性），再按条数裁剪，避免摘要被裁掉
+        val compressedChat = compressionEngine.applyView(conversationId, messages)
+        val limitedChat = compressedChat.limitContext(assistant.contextMessageLimit)
         val internalMessages = buildList {
             val fallbackSystem = buildString {
                 // ── s10: 使用 SystemPromptAssembler 替代硬编码 ──
