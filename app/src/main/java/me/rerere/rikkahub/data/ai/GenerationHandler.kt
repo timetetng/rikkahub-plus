@@ -39,6 +39,7 @@ import me.rerere.rikkahub.data.ai.transformers.findSafeInsertIndex
 import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
 import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
+import me.rerere.rikkahub.data.ai.tools.ToolOutputBudget
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
@@ -498,7 +499,9 @@ class GenerationHandler(
                 }
             }
 
-            if (executedTools.isEmpty()) {
+            // 单轮总预算：一批并行工具即使每个都合规，合计也不能超过 16K tokens
+            val budgetedTools = ToolOutputBudget.enforceTurnBudget(executedTools)
+            if (budgetedTools.isEmpty()) {
                 // No results to add (all tools were pending)
                 break
             }
@@ -507,7 +510,7 @@ class GenerationHandler(
             val lastMessage = messages.last()
             val updatedParts = lastMessage.parts.map { part ->
                 if (part is UIMessagePart.Tool) {
-                    executedTools.find { it.toolCallId == part.toolCallId } ?: part
+                    budgetedTools.find { it.toolCallId == part.toolCallId } ?: part
                 } else part
             }
             messages = messages.dropLast(1) + lastMessage.copy(parts = updatedParts)

@@ -410,8 +410,9 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
     )
 }
 
-private const val READ_MAX_LINES = 2000
-private const val READ_MAX_BYTES = 128 * 1024
+// 和 env_read_file 对齐：单次最多 24KB / 800 行（约 6K tokens）
+private const val READ_MAX_LINES = ToolOutputBudget.SINGLE_MAX_LINES
+private const val READ_MAX_BYTES = ToolOutputBudget.SINGLE_MAX_BYTES
 private const val READ_MAX_FILE_BYTES = 16L * 1024 * 1024
 
 /**
@@ -438,16 +439,20 @@ private fun readFileWindow(file: File, offsetArg: Int, limitArg: Int): String {
     var bytes = 0L
     var shownTo = start
     for (i in start until endIdx) {
-        val lineBytes = lines[i].toByteArray(Charsets.UTF_8).size + 1
+        // 单行超长先折成「头 + 标记 + 尾」，否则一行 20KB 就能顶满整个输出预算
+        val shownLine = if (lines[i].length > ToolOutputBudget.MAX_LINE_CHARS) {
+            ToolOutputBudget.capLongLines(lines[i])
+        } else lines[i]
+        val lineBytes = shownLine.toByteArray(Charsets.UTF_8).size + 2
         if (bytes + lineBytes > READ_MAX_BYTES) {
             if (i == start) {
                 val one = lines[i].toByteArray(Charsets.UTF_8).size.toLong()
                 return "[Line ${i + 1} is ${formatSize(one)}, exceeds the ${formatSize(READ_MAX_BYTES.toLong())} limit. " +
-                    "Use: env_exec with `sed -n '${i + 1}p' <path> | head -c $READ_MAX_BYTES`]"
+                    "Narrow it with: env_exec `sed -n '${i + 1}p' <path> | head -c $READ_MAX_BYTES`]"
             }
             break
         }
-        sb.append(i + 1).append('|').append(lines[i]).append('\n')
+        sb.append(i + 1).append('|').append(shownLine).append('\n')
         bytes += lineBytes
         shownTo = i + 1
     }

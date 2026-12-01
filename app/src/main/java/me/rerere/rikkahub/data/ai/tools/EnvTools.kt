@@ -53,8 +53,9 @@ private const val SSH_OPTS = "-T -o BatchMode=yes -o ConnectTimeout=10 -o Server
 private const val MAX_READ_BYTES = 2L * 1024 * 1024
 private const val MAX_WRITE_BYTES = 2 * 1024 * 1024
 private const val MAX_TIMEOUT_SEC = 600L
-private const val MAX_OUTPUT_CHARS = 120_000
-private const val MAX_OUTPUT_LINES = 2000
+// 输出统一走 ToolOutputBudget：单次 6K tokens ≈ 24KB / 800 行；超长单行也要折。
+private const val MAX_OUTPUT_BYTES = ToolOutputBudget.SINGLE_MAX_BYTES
+private const val MAX_OUTPUT_LINES = ToolOutputBudget.SINGLE_MAX_LINES
 
 /** 输出超限时完整落盘的地方（容器/root 侧都读得到；读回来用 env_read_file） */
 private const val SPILL_DIR = "/data/user/0/me.rerere.rikkahub/cache/rh-exec"
@@ -227,38 +228,20 @@ private fun stripAnsi(s: String): String =
     s.replace(Regex("\u001B\\[[0-9;]*[A-Za-z]"), "")
 
 /**
- * 输出收尾：**留尾部** + 行数/字符双限。
- * 旧实现是 take(前 N 字符) —— 中文场景下正好把结尾的报错砍掉、留下满屏滚动日志，
- * 方向反了。抄 pi-mono bash 的 capture：「留尾 + 明说砍了多少」。
+ * 输出收尾：**留尾部** + 行数/字节双限。
+ * 报错通常在末尾，所以砍头不砍尾；完整内容在超过预算时会落到 spill 文件（runProcess 负责）。
  */
 private fun trimOutput(s: String): String {
     val t = stripAnsi(s)
     if (t.isEmpty()) return t
-    val lines = t.split('\n')
-    var start = lines.size
-    var chars = 0
-    while (start > 0 && lines.size - start < MAX_OUTPUT_LINES) {
-        val next = chars + lines[start - 1].length + 1
-        if (next > MAX_OUTPUT_CHARS) break
-        chars = next
-        start--
-    }
-    if (start == 0) return t
-    if (start == lines.size) {
-        // 单行就超预算：至少留这一行的尾部，绝不能把整行原样吐给模型（上限会失效）
-        val last = lines[lines.size - 1]
-        val tail = last.takeLast(MAX_OUTPUT_CHARS / 2)
-        return "[one line is ${last.length} chars — showing its last ${tail.length} chars]\n$tail"
-    }
-    val kept = lines.subList(start, lines.size).joinToString("\n")
-    return "[... ${start} lines / ${t.length - chars} chars omitted — full output goes to the spill file when it is oversized ...]\n$kept"
+    return ToolOutputBudget.tail(t, maxBytes = MAX_OUTPUT_BYTES, maxLines = MAX_OUTPUT_LINES).text
 }
 
 /**
  * 输出太大时把完整内容从临时文件复制到 spill 目录 —— 进程一退，temp 文件就删了。
  * 抄 pi-mono bash 的 capture.spill：截断不能等于「信息消失」。
  */
-private fun spillIfNeeded(f: File, tag: String, threshold: Int = MAX_FILE_READ): String? {
+private fun spillIfNeeded(f: File, tag: String, threshold: Int = MAX_OUTPUT_BYTES): String? {
     if (!f.exists() || f.length() <= threshold) return null
     return runCatching {
         val dir = File(SPILL_DIR).apply { mkdirs() }
@@ -367,8 +350,10 @@ private suspend fun runProcess(
             delay(EXEC_POLL_MS)
         }
         val code = runCatching { process.exitValue() }.getOrDefault(-1)
-        val outSpill = spillIfNeeded(outFile, "stdout", maxOutputBytes)
-        val errSpill = spillIfNeeded(errFile, "stderr", maxOutputBytes)
+        // spill 阈值独立于读入上限：超过单次输出预算就留完整副本，
+        // 这样 24KB~512KB 之间的输出也不会因为 trim 而永久丢失。
+        val outSpill = spillIfNeeded(outFile, "stdout")
+        val errSpill = spillIfNeeded(errFile, "stderr")
         val out = readFileCapped(outFile, maxOutputBytes) + (outSpill?.let { "\n[output truncated; full log: $it]" } ?: "")
         val err = readFileCapped(errFile, maxOutputBytes) + (errSpill?.let { "\n[output truncated; full log: $it]" } ?: "")
         cleanupFiles(outFile, errFile, inFile)
@@ -745,7 +730,7 @@ fun createEnvTools(
         name = "env_read_file",
         description = """
             Read a file in a device environment. `path` is written in HOST view and auto-mapped for containers.
-            Text files: offset/limit = line range (default 1 / 200). Files > 2MB need a slice.
+            Text files: offset/limit = line range (default 1 / 200). Output is capped at 24KB / 800 lines / 2K chars per line (head + tail); narrow offset/limit to read the omitted middle. Files > 2MB need a slice.
             Images (png/jpg/jpeg/gif/webp/bmp/heic/heif/avif, <= ${MAX_IMAGE_READ_BYTES / 1024 / 1024}MB): returns the image itself so it can be inspected directly.
             Calls issued in the same assistant turn do not run in order: a file written by another call in the same
             turn may not exist yet. Read in a later turn, or use the codemode tool to write-then-read in one script.
@@ -820,6 +805,10 @@ fun createEnvTools(
                 val res = runInTarget(t, script, defTimeout)
                 if (res.exitCode != 0) failWith(res.stderr, res.exitCode, "env_read_file failed")
                 val (size, text) = metaLine(res)
+                val capped = ToolOutputBudget.headTail(
+                    text,
+                    hint = "The file is unchanged; use a narrower offset/limit to read the omitted middle.",
+                )
                 val payload = buildJsonObject {
                     put("target", t.label)
                     put("path", path)
@@ -827,7 +816,12 @@ fun createEnvTools(
                     put("size", JsonPrimitive(size))
                     put("offset", JsonPrimitive(start))
                     put("limit", JsonPrimitive(count))
-                    put("text", JsonPrimitive(text))
+                    if (capped.truncated) {
+                        put("truncated", JsonPrimitive(true))
+                        put("omitted_bytes", JsonPrimitive(capped.omittedBytes))
+                        if (capped.omittedLines > 0) put("omitted_lines", JsonPrimitive(capped.omittedLines))
+                    }
+                    put("text", JsonPrimitive(capped.text))
                 }
                 listOf(UIMessagePart.Text(payload.toString()))
             }

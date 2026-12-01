@@ -31,7 +31,7 @@ fun createWebFetchTool(): Tool = Tool(
         "Examples:\n" +
         "- GET https://api.example.com/data\n" +
         "- POST https://api.example.com/submit with body={\"key\":\"value\"}\n" +
-        "- Results truncated to 100KB for large responses",
+        "- Results are capped at 16KB (head + tail) for large responses",
     needsApproval = { false },
     parameters = {
         InputSchema.Obj(
@@ -103,9 +103,15 @@ fun createWebFetchTool(): Tool = Tool(
             "HTTP $responseCode: ${conn.responseMessage}\n" +
                 conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
         }
-        val maxLen = 100 * 1024
-        val truncated = if (text.length > maxLen) text.take(maxLen) + "\n\n...[truncated at 100KB]" else text
+        // 头 + 尾：只留头部会丢掉错误页/结论通常所在的结尾
+        val capped = ToolOutputBudget.headTail(
+            text,
+            maxBytes = ToolOutputBudget.WEB_MAX_BYTES,
+            maxLines = Int.MAX_VALUE,
+            maxLineChars = 8_000,
+            hint = "Fetch a narrower resource or add query params to see the omitted middle.",
+        )
 
-        listOf(UIMessagePart.Text(truncated))
+        listOf(UIMessagePart.Text(capped.text))
     },
 )

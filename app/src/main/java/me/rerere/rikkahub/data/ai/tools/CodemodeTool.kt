@@ -34,7 +34,8 @@ import java.util.concurrent.TimeoutException
 
 private const val TAG = "Codemode"
 private const val MAX_TIMEOUT_MS = 120_000L
-private const val MAX_OUTPUT_CHARS = 32 * 1024
+// 脚本输出也算进上下文预算：16KB ≈ 4K tokens
+private const val MAX_OUTPUT_CHARS = ToolOutputBudget.CODEMODE_MAX_BYTES
 private const val MAX_TOOL_TEXT_CHARS = 512 * 1024
 private const val MEMORY_LIMIT_BYTES = 128 * 1024 * 1024
 private const val MAX_IMAGES = 8
