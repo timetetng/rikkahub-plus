@@ -102,6 +102,7 @@ val appModule = module {
             skillManager = get(),
             envJobWatcher = get(),
             compressionEngine = get(),
+            acpRuntime = get(),
         )
     }
 

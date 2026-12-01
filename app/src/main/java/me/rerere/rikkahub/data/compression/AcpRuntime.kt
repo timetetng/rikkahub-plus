@@ -8,7 +8,7 @@ import me.rerere.rikkahub.acp.core.AcpPipeline
 import me.rerere.rikkahub.acp.core.AcpRuleRecord
 import me.rerere.rikkahub.acp.core.AcpState
 import me.rerere.rikkahub.acp.core.AcpTokenizer
-import me.rerere.rikkahub.acp.core.RenderStrategy
+import me.rerere.rikkahub.acp.core.AcpPipeline
 
 /** ACP 在 App 侧的运行时：负责投影、管线、状态落盘。 */
 class AcpRuntime(
@@ -33,7 +33,7 @@ class AcpRuntime(
                 state = state,
                 config = config,
                 tokenCount = AcpTokenizer.estimateTokens(cores),
-                renderTags = RenderStrategy.ALL,
+                renderTags = AcpPipeline.RenderStrategy.ALL,
             )
         )
         store.save(conversationId, result.state)
