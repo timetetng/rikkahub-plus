@@ -1,0 +1,33 @@
+[
+  {
+    "op": "rule",
+    "added": {
+      "ok": true,
+      "rule": {
+        "id": "rule1",
+        "text": "always run tests before commit"
+      }
+    },
+    "rules": [
+      {
+        "id": "rule1",
+        "text": "always run tests before commit"
+      }
+    ],
+    "formatted": "1. [rule1] always run tests before commit"
+  },
+  {
+    "op": "rule",
+    "added": {
+      "ok": false,
+      "error": "identical rule already exists (rule1) — no change."
+    },
+    "rules": [
+      {
+        "id": "rule1",
+        "text": "always run tests before commit"
+      }
+    ],
+    "formatted": "1. [rule1] always run tests before commit"
+  }
+]

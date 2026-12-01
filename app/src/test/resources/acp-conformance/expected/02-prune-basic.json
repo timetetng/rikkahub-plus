@@ -1,0 +1,464 @@
+[
+  {
+    "op": "processTurn",
+    "messages": [
+      {
+        "id": "id1",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"2\" type=\"text\">m00001</acp>\ntask one"
+      },
+      {
+        "id": "id2",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00002</acp>\nanswer one"
+      },
+      {
+        "id": "id3",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"2\" type=\"text\">m00003</acp>\ntask two"
+      },
+      {
+        "id": "id4",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00004</acp>\nanswer two"
+      },
+      {
+        "id": "id5",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00005</acp>\ntask three"
+      },
+      {
+        "id": "id6",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00006</acp>\nanswer three"
+      },
+      {
+        "id": "id7",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00007</acp>\ntask four"
+      },
+      {
+        "id": "id8",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00008</acp>\nanswer four"
+      },
+      {
+        "id": "id9",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00009</acp>\ntask five"
+      },
+      {
+        "id": "id10",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00010</acp>\nanswer five"
+      },
+      {
+        "id": "id11",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00011</acp>\nlast user"
+      }
+    ],
+    "state": {
+      "blocks": [],
+      "messageRefs": {
+        "byRaw": {
+          "u1": "m00001",
+          "a1": "m00002",
+          "u2": "m00003",
+          "a2": "m00004",
+          "u3": "m00005",
+          "a3": "m00006",
+          "u4": "m00007",
+          "a4": "m00008",
+          "u5": "m00009",
+          "a5": "m00010",
+          "u6": "m00011"
+        },
+        "byRef": {
+          "m00001": "id1",
+          "m00002": "id2",
+          "m00003": "id3",
+          "m00004": "id4",
+          "m00005": "id5",
+          "m00006": "id6",
+          "m00007": "id7",
+          "m00008": "id8",
+          "m00009": "id9",
+          "m00010": "id10",
+          "m00011": "id11"
+        }
+      },
+      "tokenSnapshot": {
+        "m00001": 2,
+        "m00002": 3,
+        "m00003": 2,
+        "m00004": 3,
+        "m00005": 3,
+        "m00006": 3,
+        "m00007": 3,
+        "m00008": 3,
+        "m00009": 3,
+        "m00010": 3,
+        "m00011": 3
+      },
+      "nudge": {
+        "lastPerMessageNudgeTokens": 10000,
+        "lastNudgeShownTokens": 0,
+        "baselineTokens": 0,
+        "anchors": {},
+        "lastShownByTier": {}
+      },
+      "stats": {
+        "tokensCompressed": 0,
+        "compressionCount": 0,
+        "absorbedTokens": 0,
+        "imagesShrunk": 0,
+        "imageBytesSaved": 0,
+        "imageTokensSaved": 0,
+        "storedCount": 0,
+        "retrievalCount": 0
+      },
+      "absorbed": [],
+      "rules": [],
+      "nextRuleId": 1,
+      "nextBlockId": 1,
+      "hiddenOrphanRefs": [],
+      "lastPassIds": [
+        "id1",
+        "id2",
+        "id3",
+        "id4",
+        "id5",
+        "id6",
+        "id7",
+        "id8",
+        "id9",
+        "id10",
+        "id11"
+      ]
+    },
+    "nudge": {
+      "shouldInject": false,
+      "reason": "max compressible 0 < threshold 50000; growth 0 < floor 22500",
+      "compressibleRanges": [],
+      "protectedRanges": [],
+      "activeBlockSpans": [],
+      "tierTargetBlocks": [],
+      "contextUsage": 0.05,
+      "tier": null,
+      "breakdown": {
+        "usage": 0.05,
+        "growth": 0,
+        "growthReference": 10000,
+        "effectiveThreshold": 50000,
+        "nudgeGrowthTokens": 50000,
+        "growthFloor": 22500,
+        "hasPendingNudge": 0,
+        "overLimit": 0,
+        "emergencyOverride": 0,
+        "minPressureBenefit": 5000,
+        "pendingT1": 0,
+        "pendingT2": 0,
+        "pendingT3": 0,
+        "maxPending": 0
+      },
+      "contextBreakdown": {
+        "system": 0,
+        "tool": 0,
+        "summaries": 0,
+        "code": 0,
+        "text": 31,
+        "total": 10000,
+        "growth": 0
+      }
+    }
+  },
+  {
+    "op": "applyCompression",
+    "result": {
+      "state": {
+        "blocks": [],
+        "messageRefs": {
+          "byRaw": {
+            "u1": "m00001",
+            "a1": "m00002",
+            "u2": "m00003",
+            "a2": "m00004",
+            "u3": "m00005",
+            "a3": "m00006",
+            "u4": "m00007",
+            "a4": "m00008",
+            "u5": "m00009",
+            "a5": "m00010",
+            "u6": "m00011"
+          },
+          "byRef": {
+            "m00001": "id1",
+            "m00002": "id2",
+            "m00003": "id3",
+            "m00004": "id4",
+            "m00005": "id5",
+            "m00006": "id6",
+            "m00007": "id7",
+            "m00008": "id8",
+            "m00009": "id9",
+            "m00010": "id10",
+            "m00011": "id11"
+          }
+        },
+        "tokenSnapshot": {
+          "m00001": 2,
+          "m00002": 3,
+          "m00003": 2,
+          "m00004": 3,
+          "m00005": 3,
+          "m00006": 3,
+          "m00007": 3,
+          "m00008": 3,
+          "m00009": 3,
+          "m00010": 3,
+          "m00011": 3
+        },
+        "nudge": {
+          "lastPerMessageNudgeTokens": 10000,
+          "lastNudgeShownTokens": 0,
+          "baselineTokens": 0,
+          "anchors": {},
+          "lastShownByTier": {}
+        },
+        "stats": {
+          "tokensCompressed": 0,
+          "compressionCount": 0,
+          "absorbedTokens": 0,
+          "imagesShrunk": 0,
+          "imageBytesSaved": 0,
+          "imageTokensSaved": 0,
+          "storedCount": 0,
+          "retrievalCount": 0
+        },
+        "absorbed": [],
+        "rules": [],
+        "nextRuleId": 1,
+        "nextBlockId": 1,
+        "hiddenOrphanRefs": [],
+        "lastPassIds": [
+          "id1",
+          "id2",
+          "id3",
+          "id4",
+          "id5",
+          "id6",
+          "id7",
+          "id8",
+          "id9",
+          "id10",
+          "id11"
+        ]
+      },
+      "result": {
+        "blocksCreated": 0,
+        "tokensCompressed": 0,
+        "errors": [
+          "Total compressible content too small (58 chars across 1 range(s), min 5000). Combine more messages into your range(s) to meet the threshold."
+        ],
+        "warnings": []
+      }
+    }
+  },
+  {
+    "op": "processTurn",
+    "messages": [
+      {
+        "id": "id1",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"2\" type=\"text\">m00001</acp>\ntask one"
+      },
+      {
+        "id": "id2",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00002</acp>\nanswer one"
+      },
+      {
+        "id": "id3",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"2\" type=\"text\">m00003</acp>\ntask two"
+      },
+      {
+        "id": "id4",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00004</acp>\nanswer two"
+      },
+      {
+        "id": "id5",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00005</acp>\ntask three"
+      },
+      {
+        "id": "id6",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00006</acp>\nanswer three"
+      },
+      {
+        "id": "id7",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00007</acp>\ntask four"
+      },
+      {
+        "id": "id8",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00008</acp>\nanswer four"
+      },
+      {
+        "id": "id9",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00009</acp>\ntask five"
+      },
+      {
+        "id": "id10",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00010</acp>\nanswer five"
+      },
+      {
+        "id": "id11",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00011</acp>\nlast user"
+      }
+    ],
+    "state": {
+      "blocks": [],
+      "messageRefs": {
+        "byRaw": {
+          "u1": "m00001",
+          "a1": "m00002",
+          "u2": "m00003",
+          "a2": "m00004",
+          "u3": "m00005",
+          "a3": "m00006",
+          "u4": "m00007",
+          "a4": "m00008",
+          "u5": "m00009",
+          "a5": "m00010",
+          "u6": "m00011"
+        },
+        "byRef": {
+          "m00001": "id1",
+          "m00002": "id2",
+          "m00003": "id3",
+          "m00004": "id4",
+          "m00005": "id5",
+          "m00006": "id6",
+          "m00007": "id7",
+          "m00008": "id8",
+          "m00009": "id9",
+          "m00010": "id10",
+          "m00011": "id11"
+        }
+      },
+      "tokenSnapshot": {
+        "m00001": 2,
+        "m00002": 3,
+        "m00003": 2,
+        "m00004": 3,
+        "m00005": 3,
+        "m00006": 3,
+        "m00007": 3,
+        "m00008": 3,
+        "m00009": 3,
+        "m00010": 3,
+        "m00011": 3
+      },
+      "nudge": {
+        "lastPerMessageNudgeTokens": 10000,
+        "lastNudgeShownTokens": 0,
+        "baselineTokens": 0,
+        "anchors": {},
+        "lastShownByTier": {}
+      },
+      "stats": {
+        "tokensCompressed": 0,
+        "compressionCount": 0,
+        "absorbedTokens": 0,
+        "imagesShrunk": 0,
+        "imageBytesSaved": 0,
+        "imageTokensSaved": 0,
+        "storedCount": 0,
+        "retrievalCount": 0
+      },
+      "absorbed": [],
+      "rules": [],
+      "nextRuleId": 1,
+      "nextBlockId": 1,
+      "hiddenOrphanRefs": [],
+      "lastPassIds": [
+        "id1",
+        "id2",
+        "id3",
+        "id4",
+        "id5",
+        "id6",
+        "id7",
+        "id8",
+        "id9",
+        "id10",
+        "id11"
+      ]
+    },
+    "nudge": {
+      "shouldInject": false,
+      "reason": "max compressible 0 < threshold 50000; growth 0 < floor 22500",
+      "compressibleRanges": [],
+      "protectedRanges": [],
+      "activeBlockSpans": [],
+      "tierTargetBlocks": [],
+      "contextUsage": 0.05,
+      "tier": null,
+      "breakdown": {
+        "usage": 0.05,
+        "growth": 0,
+        "growthReference": 10000,
+        "effectiveThreshold": 50000,
+        "nudgeGrowthTokens": 50000,
+        "growthFloor": 22500,
+        "hasPendingNudge": 0,
+        "overLimit": 0,
+        "emergencyOverride": 0,
+        "minPressureBenefit": 5000,
+        "pendingT1": 0,
+        "pendingT2": 0,
+        "pendingT3": 0,
+        "maxPending": 0
+      },
+      "contextBreakdown": {
+        "system": 0,
+        "tool": 0,
+        "summaries": 0,
+        "code": 0,
+        "text": 31,
+        "total": 10000,
+        "growth": 0
+      }
+    }
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "name": "rikkahub-acp-conformance",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Golden fixtures for RikkaHub+ ACP parity with billion-context-pi / acp-kernel",
+  "scripts": {
+    "generate": "node generate.mjs",
+    "check": "node generate.mjs --check"
+  },
+  "dependencies": {
+    "acp-kernel": "0.0.98"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "02-prune-basic",
+  "config": { "modelContextLimit": 200000 },
+  "messages": [
+    { "id": "u1", "role": "user", "contentType": "text", "text": "task one" },
+    { "id": "a1", "role": "assistant", "contentType": "text", "text": "answer one" },
+    { "id": "u2", "role": "user", "contentType": "text", "text": "task two" },
+    { "id": "a2", "role": "assistant", "contentType": "text", "text": "answer two" },
+    { "id": "u3", "role": "user", "contentType": "text", "text": "task three" },
+    { "id": "a3", "role": "assistant", "contentType": "text", "text": "answer three" },
+    { "id": "u4", "role": "user", "contentType": "text", "text": "task four" },
+    { "id": "a4", "role": "assistant", "contentType": "text", "text": "answer four" },
+    { "id": "u5", "role": "user", "contentType": "text", "text": "task five" },
+    { "id": "a5", "role": "assistant", "contentType": "text", "text": "answer five" },
+    { "id": "u6", "role": "user", "contentType": "text", "text": "last user" }
+  ],
+  "steps": [
+    { "op": "processTurn", "tokenCount": 10000 },
+    { "op": "applyCompression", "ranges": [
+      { "startRef": "m00001", "endRef": "m00006", "summary": "first tasks summary", "topic": "setup" }
+    ] },
+    { "op": "processTurn", "tokenCount": 10000 }
+  ]
+}
