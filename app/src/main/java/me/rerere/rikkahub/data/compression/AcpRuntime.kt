@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.compression
 import kotlin.uuid.Uuid
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.ai.contextTokensFromUsage
 import me.rerere.rikkahub.acp.core.AcpConfig
 import me.rerere.rikkahub.acp.core.AcpPipeline
 import me.rerere.rikkahub.acp.core.AcpRuleRecord
@@ -29,7 +30,7 @@ class AcpRuntime(
         // usage 按 prune 后的视图算；再和 UI 共享的真实 usage 取大值，
         // 这样 nudge 显示的数字与界面上下文仪表一致（界面读最后一次 assistant usage.contextTokens）
         val estimatedTokens = AcpTokenizer.estimateTokens(pipeline.prune(cores, state))
-        val effectiveTokens = realContextTokens(messages) ?: estimatedTokens
+        val effectiveTokens = messages.contextTokensFromUsage() ?: estimatedTokens
         val result = pipeline.processTurn(
             AcpPipeline.ProcessTurnInput(
                 messages = cores,
@@ -100,7 +101,7 @@ class AcpRuntime(
         val state = store.load(conversationId)
         val cores = AcpAdapter.toCores(messages)
         val estimated = AcpTokenizer.estimateTokens(pipeline.prune(cores, state))
-        val used = realContextTokens(messages) ?: estimated
+        val used = messages.contextTokensFromUsage() ?: estimated
         val blocks = state.activeBlocks()
         val saved = blocks.sumOf { it.compressedTokens }
         return buildString {
@@ -119,21 +120,6 @@ class AcpRuntime(
             }
         }
     }
-
-    /**
-     * 与 UI 上下文仪表同源：取最近一条带 usage 的 assistant 消息的 contextTokens；
-     * 没有 contextTokens 时退回单次请求的 promptTokens。都没有才让调用方用估算值。
-     */
-    private fun realContextTokens(messages: List<UIMessage>): Int? =
-        messages.asReversed()
-            .filter { it.role == MessageRole.ASSISTANT }
-            .mapNotNull { message ->
-                message.usage?.let { usage ->
-                    usage.contextTokens.takeIf { it > 0 }
-                        ?: usage.promptTokens.takeIf { it > 0 && usage.calls <= 1 }
-                }
-            }
-            .firstOrNull()
 
     fun search(
         conversationId: Uuid,

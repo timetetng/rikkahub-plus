@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import android.net.Uri
 import android.util.Log
+import me.rerere.rikkahub.data.ai.contextTokensFromUsage
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -391,12 +392,8 @@ private fun ChatPageContent(
     var compressing by remember { mutableStateOf(false) }
     val compressScope = rememberCoroutineScope()
     var showCompressionPanel by remember { mutableStateOf(false) }
-    val lastUsage = remember(conversation.currentMessages) {
-        conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }?.usage
-    }
-    val realContextTokens = remember(lastUsage) {
-        lastUsage?.contextTokens?.takeIf { it > 0 }
-            ?: lastUsage?.promptTokens?.takeIf { it > 0 && lastUsage.calls <= 1 }
+    val realContextTokens = remember(conversation.currentMessages) {
+        conversation.currentMessages.contextTokensFromUsage()
     }
     var estimatedTokens by remember { mutableIntStateOf(0) }
     LaunchedEffect(conversation.id, conversation.currentMessages) {
