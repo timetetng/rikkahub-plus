@@ -1,0 +1,40 @@
+name: ACP Conformance
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app/src/main/java/me/rerere/rikkahub/acp/**'
+      - 'app/src/test/java/me/rerere/rikkahub/acp/**'
+      - 'app/src/test/resources/acp-conformance/**'
+      - 'tools/acp-conformance/**'
+      - '.github/workflows/acp-conformance.yml'
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install conformance tool
+        run: npm ci --prefix tools/acp-conformance
+
+      - name: Check golden fixtures are current
+        run: node tools/acp-conformance/generate.mjs --check
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run ACP unit tests
+        run: ./gradlew :app:testDebugUnitTest --tests 'me.rerere.rikkahub.acp.*' --stacktrace
