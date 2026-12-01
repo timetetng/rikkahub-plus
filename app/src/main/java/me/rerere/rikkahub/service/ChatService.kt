@@ -1834,6 +1834,7 @@ class ChatService(
         conversation: Conversation,
         assistant: Assistant,
         settings: Settings,
+        force: Boolean = false,
     ): AutoCompressResult? = withContext(Dispatchers.IO) {
         if (!settings.contextCompressionEnabled) return@withContext null
         val window = settings.contextWindowTokens.coerceAtLeast(1_000)
@@ -1850,10 +1851,14 @@ class ChatService(
         val used = maxOf(estimated, anchor)
         val threshold = (window.toLong() * settings.compressThresholdPercent / 100).toInt()
         val result = AutoCompressResult(used, threshold, window, compressed = false)
-        if (used < threshold) return@withContext result
+        if (!force && used < threshold) return@withContext result
 
         val target = (window.toLong() * settings.compressTargetPercent / 100).toInt()
-        val desired = (used - target).coerceAtLeast(2_000)
+        val desired = if (force) {
+            (used / 2).coerceAtLeast(2_000)
+        } else {
+            (used - target).coerceAtLeast(2_000)
+        }
         val ranges = compressionEngine.selectRanges(
             conversationId = conversationId,
             messages = messages,
@@ -1911,6 +1916,20 @@ class ChatService(
             }
         }
         result.copy(compressed = compressed)
+    }
+
+    /**
+     * 主动压缩：忽略阈值，立刻压一次（压掉可用区间的约一半）。
+     * 返回是否写入了新摘要。
+     */
+    suspend fun compressNow(conversationId: Uuid): Boolean {
+        val settings = settingsStore.settingsFlow.value
+        if (!settings.contextCompressionEnabled) return false
+        val conversation = getConversationFlow(conversationId).value
+        val assistant = settings.getAssistantById(conversation.assistantId)
+            ?: settings.getCurrentAssistant()
+        val result = maybeAutoCompress(conversationId, conversation, assistant, settings, force = true)
+        return result?.compressed == true
     }
 
     private fun buildContextNudgeText(result: AutoCompressResult): String {

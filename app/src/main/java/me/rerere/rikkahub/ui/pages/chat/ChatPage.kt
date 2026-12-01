@@ -388,6 +388,8 @@ private fun ChatPageContent(
     var compressionState by remember(conversation.id) {
         mutableStateOf(compressionStore.load(conversation.id))
     }
+    var compressing by remember { mutableStateOf(false) }
+    val compressScope = rememberCoroutineScope()
     var showCompressionPanel by remember { mutableStateOf(false) }
     val lastUsage = remember(conversation.currentMessages) {
         conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }?.usage
@@ -812,6 +814,18 @@ private fun ChatPageContent(
                         )
                     }
                 },
+                onCompressNow = {
+                    compressScope.launch {
+                        compressing = true
+                        try {
+                            vm.compressNow()
+                            compressionState = compressionStore.load(conversation.id)
+                        } finally {
+                            compressing = false
+                        }
+                    }
+                },
+                compressing = compressing,
                 onDismiss = { showCompressionPanel = false },
             )
         }

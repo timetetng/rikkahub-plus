@@ -103,6 +103,8 @@ fun CompressionPanel(
     usedTokens: Int,
     windowTokens: Int,
     onDecompress: (CompressionBlock) -> Unit,
+    onCompressNow: (() -> Unit)? = null,
+    compressing: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val active = state.activeBlocks()
@@ -138,7 +140,16 @@ fun CompressionPanel(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_ok)) }
+            if (onCompressNow != null) {
+                Row {
+                    TextButton(onClick = onCompressNow, enabled = !compressing) {
+                        Text(if (compressing) "压缩中…" else "立即压缩")
+                    }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_ok)) }
+                }
+            } else {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_ok)) }
+            }
         },
     )
 }

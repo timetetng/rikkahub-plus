@@ -309,6 +309,8 @@ class ChatVM(
         chatService.handleToolApproval(_conversationId, toolCallId, approved = true, answer = answer)
     }
 
+    suspend fun compressNow(): Boolean = chatService.compressNow(_conversationId)
+
     fun stopGeneration() {
         viewModelScope.launch {
             chatService.stopGeneration(_conversationId)
