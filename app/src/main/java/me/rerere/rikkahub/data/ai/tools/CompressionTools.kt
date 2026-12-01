@@ -160,7 +160,7 @@ fun createCompressionTools(
             val items = args.jsonObject["ranges"]?.jsonArray
                 ?: error("ctx_compress: 'ranges' is required")
 
-            val report = buildString()
+            val report = StringBuilder()
             var done = 0
             items.forEachIndexed { i, element ->
                 val obj = element.jsonObject
@@ -281,7 +281,7 @@ fun createCompressionTools(
             val conversation = loadConversation()
             val messages = conversation.currentMessages
             val state = compressionEngine.loadState(conversationId)
-            val hits = buildString()
+            val hits = StringBuilder()
             var count = 0
 
             state.activeBlocks().forEach { block ->

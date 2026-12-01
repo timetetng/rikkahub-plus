@@ -1731,7 +1731,7 @@ class ChatService(
                 if (assistant.enableWebSearch) {
                     addAll(createSearchTools(settings))
                 }
-                if (settings.exposeCompressionTools) {
+                if (settings.exposeCompressionTools && conversationId != null) {
                     addAll(
                         createCompressionTools(
                             conversationId = conversationId,
