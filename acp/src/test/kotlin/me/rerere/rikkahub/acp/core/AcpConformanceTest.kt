@@ -170,6 +170,7 @@ class AcpConformanceTest {
         )
     }
 
+    private fun assertState(expected: JsonObject?, actual: AcpState) {
         if (expected == null) return
         val expectedRefs = expected["messageRefs"]?.jsonObject
         val expectedByRaw = expectedRefs?.get("byRaw")?.jsonObject
