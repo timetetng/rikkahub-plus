@@ -3,12 +3,10 @@ package me.rerere.rikkahub.data.compression
 import kotlin.uuid.Uuid
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.acp.core.AcpConfig
-import me.rerere.rikkahub.acp.core.AcpCoreMessage
 import me.rerere.rikkahub.acp.core.AcpPipeline
 import me.rerere.rikkahub.acp.core.AcpRuleRecord
 import me.rerere.rikkahub.acp.core.AcpState
 import me.rerere.rikkahub.acp.core.AcpTokenizer
-import me.rerere.rikkahub.acp.core.AcpPipeline
 
 /** ACP 在 App 侧的运行时：负责投影、管线、状态落盘。 */
 class AcpRuntime(
