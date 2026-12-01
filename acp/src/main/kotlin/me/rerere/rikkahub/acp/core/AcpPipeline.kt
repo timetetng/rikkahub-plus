@@ -229,30 +229,41 @@ class AcpPipeline(
                 errors += "range ${spec.startRef}..${spec.endRef} is entirely within the protected zone"
                 continue
             }
-            val rangeIds = compressible.map { it.id }
-            val overlaps = state.activeBlocks().any { block ->
+            val rangeIds = compressible.map { it.id }.toSet()
+            // 对齐 pi：区间覆盖已有 block 时不报错，而是把旧 block 吸收成更高一层的块。
+            // 这样"一次 compress 覆盖全部旧上下文"是可行的。
+            val overlapped = state.activeBlocks().filter { block ->
                 block.effectiveMessageIds.any { it in rangeIds }
             }
-            if (overlaps) {
-                errors += "range ${spec.startRef}..${spec.endRef} overlaps an active block"
-                continue
-            }
+            val coveredOutside = state.activeBlocks()
+                .filterNot { it in overlapped }
+                .flatMap { it.effectiveMessageIds }
+                .toSet()
+            val absorbed = overlapped.flatMap { it.effectiveMessageIds }.toSet()
+            val effectiveIds = (rangeIds + absorbed).filter { it !in coveredOutside }.toSet()
+            val directIds = rangeIds.filter { it !in coveredOutside }
+            val tier = (overlapped.maxOfOrNull { it.tier } ?: 0) + 1
 
             val (runId, withRun) = state.allocateRunId()
             state = withRun
-            val directIds = rangeIds.filter { it !in state.coveredMessageIds() }
             val (blockId, withBlock) = state.allocateBlockId()
             state = withBlock
+            if (overlapped.isNotEmpty()) {
+                val ids = overlapped.map { it.blockId }.toSet()
+                state = state.copy(blocks = state.blocks.map { b ->
+                    if (b.blockId in ids) b.copy(active = false) else b
+                })
+            }
 
             val block = AcpBlock(
                 blockId = blockId,
                 runId = runId,
-                tier = 1,
+                tier = tier,
                 topic = spec.topic,
                 summary = spec.summary,
                 directMessageIds = directIds,
-                effectiveMessageIds = directIds,
-                compressedTokens = AcpTokenizer.estimateTokens(compressible),
+                effectiveMessageIds = effectiveIds,
+                compressedTokens = AcpTokenizer.estimateTokens(messages.filter { it.id in effectiveIds }),
                 createdAt = now(),
                 active = true,
                 compressCallId = spec.compressCallId,
