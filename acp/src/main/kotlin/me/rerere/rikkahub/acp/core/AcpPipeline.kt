@@ -102,6 +102,9 @@ class AcpPipeline(
         val blocksCreated: Int,
         val errors: List<String> = emptyList(),
         val warnings: List<String> = emptyList(),
+        /** 压缩前/后的 ACP 估算 token（用于给模型"压了多少"的实感） */
+        val beforeTokens: Int = 0,
+        val afterTokens: Int = 0,
     )
 
     fun processTurn(input: ProcessTurnInput): ProcessTurnResult {
@@ -195,6 +198,7 @@ class AcpPipeline(
         val errors = mutableListOf<String>()
         val warnings = mutableListOf<String>()
         var created = 0
+        val beforeTokens = AcpTokenizer.estimateTokens(prune(messages, stateInput))
 
         for (spec in ranges) {
             val start = state.messageRefs.byRef[spec.startRef]
@@ -270,6 +274,8 @@ class AcpPipeline(
             blocksCreated = created,
             errors = errors,
             warnings = warnings,
+            beforeTokens = beforeTokens,
+            afterTokens = AcpTokenizer.estimateTokens(prune(messages, state)),
         )
     }
 

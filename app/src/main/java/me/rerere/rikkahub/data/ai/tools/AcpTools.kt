@@ -16,6 +16,7 @@ import me.rerere.rikkahub.acp.core.AcpConfig
 import me.rerere.rikkahub.acp.core.AcpPipeline
 import me.rerere.rikkahub.data.compression.AcpRuntime
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.ai.contextTokensFromUsage
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import kotlin.uuid.Uuid
@@ -117,6 +118,19 @@ fun createAcpTools(
                 append("compressed=").append(result.blocksCreated)
                 if (result.errors.isNotEmpty()) append(" errors=").append(result.errors.joinToString("; "))
                 if (result.warnings.isNotEmpty()) append(" warnings=").append(result.warnings.joinToString("; "))
+                // 给模型一个直观的 before → after；有真实 usage 时按比例换算到真实口径
+                val estBefore = result.beforeTokens
+                val estAfter = result.afterTokens
+                val realBefore = messages.contextTokensFromUsage()
+                val before = realBefore ?: estBefore
+                val after = if (realBefore != null && estBefore > 0) {
+                    (realBefore.toLong() * estAfter / estBefore).toInt()
+                } else {
+                    estAfter
+                }
+                fun k(tokens: Int): String =
+                    if (tokens >= 1_000) String.format("%.1fk", tokens / 1000.0) else tokens.toString()
+                append("\ncontext ≈").append(k(before)).append(" → ").append(k(after))
             }
             listOf(UIMessagePart.Text(text))
         },
