@@ -167,6 +167,9 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
     val isBigScreen =
         windowAdaptiveInfo.width > windowAdaptiveInfo.height && windowAdaptiveInfo.width >= 1100.dp
 
+    // 大屏常驻侧栏可折叠（本 fork 改动）：收起时只渲染正文，顶部菜单键切换
+    var drawerCollapsed by rememberSaveable { mutableStateOf(false) }
+
     // 进入大屏（永久抽屉）模式时重置抽屉状态为关闭，
     // 避免从横屏旋转回竖屏后，模态抽屉残留为打开状态且无法关闭（#1304）
     LaunchedEffect(isBigScreen) {
@@ -270,17 +273,7 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
 
     when {
         isBigScreen -> {
-            PermanentNavigationDrawer(
-                drawerContent = {
-                    ChatDrawerContent(
-                        navController = navController,
-                        current = conversation,
-                        vm = vm,
-                        settings = setting,
-                        drawerState = drawerState,
-                    )
-                }
-            ) {
+            val content: @Composable () -> Unit = {
                 ChatPageContent(
                     inputState = inputState,
                     loadingJob = loadingJob,
@@ -294,10 +287,28 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
                     enableWebSearch = enableWebSearch,
                     currentChatModel = currentChatModel,
                     bigScreen = true,
+                    onToggleDrawer = { drawerCollapsed = !drawerCollapsed },
                     errors = errors,
                     onDismissError = { vm.dismissError(it) },
                     onClearAllErrors = { vm.clearAllErrors() },
                 )
+            }
+            if (drawerCollapsed) {
+                content()
+            } else {
+                PermanentNavigationDrawer(
+                    drawerContent = {
+                        ChatDrawerContent(
+                            navController = navController,
+                            current = conversation,
+                            vm = vm,
+                            settings = setting,
+                            drawerState = drawerState,
+                        )
+                    }
+                ) {
+                    content()
+                }
             }
         }
 
@@ -353,6 +364,7 @@ private fun ChatPageContent(
     errors: List<ChatError>,
     onDismissError: (Uuid) -> Unit,
     onClearAllErrors: () -> Unit,
+    onToggleDrawer: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
@@ -391,6 +403,7 @@ private fun ChatPageContent(
                     bigScreen = bigScreen,
                     drawerState = drawerState,
                     previewMode = previewMode,
+                    onToggleDrawer = onToggleDrawer,
                     onNewChat = {
                         navigateToChatPage(navController)
                     },
@@ -955,6 +968,7 @@ private fun TopBar(
     bigScreen: Boolean,
     drawerState: DrawerState,
     previewMode: Boolean,
+    onToggleDrawer: (() -> Unit)? = null,
     onNewChat: () -> Unit,
     onClickMenu: () -> Unit,
     onUpdateTitle: (String) -> Unit,
@@ -1002,12 +1016,18 @@ private fun TopBar(
             }
         },
         navigationIcon = {
-            if (!bigScreen) {
-                IconButton(onClick = {
+            when {
+                !bigScreen -> IconButton(onClick = {
                     scope.launch { if (drawerState.isClosed) drawerState.open() else drawerState.close() }
                 }) {
                     Icon(HugeIcons.Menu03, contentDescription = null)
                 }
+
+                onToggleDrawer != null -> IconButton(onClick = onToggleDrawer) {
+                    Icon(HugeIcons.Menu03, contentDescription = null)
+                }
+
+                else -> {}
             }
         },
         actions = {
