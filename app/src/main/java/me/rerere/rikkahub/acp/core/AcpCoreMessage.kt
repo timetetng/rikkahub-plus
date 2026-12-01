@@ -51,6 +51,8 @@ data class AcpCoreMessage(
     val thinkingTokens: Int = 0,
     /** Host checkpoint marker: this message renders a still-active block. */
     val summaryOfBlockId: String? = null,
+    /** Host extension: carries image/video/audio/document payload; kernel treats it as protected. */
+    val hasMedia: Boolean = false,
 ) {
     val isToolMessage: Boolean
         get() = contentType == AcpContentType.TOOL_CALL || contentType == AcpContentType.TOOL_RESULT
