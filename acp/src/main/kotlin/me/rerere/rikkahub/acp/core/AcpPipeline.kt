@@ -122,7 +122,10 @@ class AcpPipeline(
         // 3. prune
         var view = prune(input.messages, state)
 
-        // 4-9. filter / hide calls / recommend / nudge / emergency: 先保持 no-op
+        // 4. hide consumed compress calls
+        view = hideConsumedCompressCalls(view, state)
+
+        // 5-9. recommend / nudge / emergency truncate
         val recommendation = recommend(view, state, input.config)
         val nudge = decideNudge(
             messages = view,
@@ -131,6 +134,21 @@ class AcpPipeline(
             recommendation = recommendation,
             tokenCount = input.tokenCount,
         )
+
+        val trunc = truncateLargeToolOutputs(
+            messages = view,
+            tokenCount = input.tokenCount,
+            config = input.config,
+        )
+        view = trunc.messages
+
+        val stuck = input.tokenCount >= input.config.truncate.threshold * input.config.modelContextLimit &&
+            nudge.breakdown.maxPending < nudge.breakdown.minPressureBenefit &&
+            trunc.savedTokens <= 0
+        val streak = if (stuck) state.terminalStreak + 1 else 0
+        val terminalEscape = if (streak >= input.config.truncate.terminalEscapeAfter) {
+            "no viable compression or truncation after $streak turns"
+        } else null
 
         val nudgeState = state.nudge.let { nudged ->
             var stamped = nudged
@@ -158,8 +176,12 @@ class AcpPipeline(
 
         return ProcessTurnResult(
             messages = view,
-            state = state.copy(lastPassIds = input.messages.map { it.id }),
+            state = state.copy(
+                lastPassIds = input.messages.map { it.id },
+                terminalStreak = streak,
+            ),
             nudge = nudge,
+            terminalEscape = terminalEscape,
         )
     }
 
@@ -495,6 +517,86 @@ class AcpPipeline(
         return Regex(regex).matches(tool)
     }
 
+    private fun hideConsumedCompressCalls(
+        messages: List<AcpCoreMessage>,
+        state: AcpState,
+    ): List<AcpCoreMessage> {
+        val compressCalls = messages.filter {
+            it.toolName == "compress" && it.contentType == AcpContentType.TOOL_CALL
+        }
+        if (compressCalls.isEmpty()) return messages
+        val activeCallIds = state.activeBlocks().mapNotNull { it.compressCallId }.toSet()
+        val orphaned = compressCalls.filter {
+            it.toolCallId != null && it.toolCallId !in activeCallIds
+        }
+        val keepOrphaned = orphaned.takeLast(KEEP_LAST_ORPHANED).mapNotNull { it.toolCallId }.toSet()
+        val keep = activeCallIds + keepOrphaned
+        return messages.filter { message ->
+            if (message.toolName != "compress") return@filter true
+            val callId = message.toolCallId ?: return@filter true
+            callId in keep
+        }
+    }
+
+    data class TruncateResult(
+        val messages: List<AcpCoreMessage>,
+        val truncatedCount: Int,
+        val savedTokens: Int,
+    )
+
+    private fun truncateLargeToolOutputs(
+        messages: List<AcpCoreMessage>,
+        tokenCount: Int,
+        config: AcpConfig,
+    ): TruncateResult {
+        val limit = config.modelContextLimit
+        if (limit <= 0 || tokenCount < config.truncate.threshold * limit) {
+            return TruncateResult(messages, 0, 0)
+        }
+        val protectedIndex = messages.size - config.preserveRecentMessages
+        val candidateIndices = messages.indices.filter { index ->
+            if (index >= protectedIndex) return@filter false
+            val message = messages[index]
+            val text = message.text
+            if (text.isEmpty() || text.contains(TRUNCATION_MARKER)) return@filter false
+            val isTool = message.contentType == AcpContentType.TOOL_RESULT
+            val isText = message.contentType == AcpContentType.TEXT &&
+                (message.role == AcpRole.USER || message.role == AcpRole.ASSISTANT) &&
+                !text.startsWith(SUMMARY_HEADER)
+            if (!isTool && !isText) return@filter false
+            AcpTokenizer.countTokens(text) >= MIN_TRUNCATE_TOKENS
+        }.sortedByDescending { AcpTokenizer.countTokens(messages[it].text) }
+
+        if (candidateIndices.isEmpty()) return TruncateResult(messages, 0, 0)
+        val target = config.truncate.threshold * limit * 0.9
+        var remaining = tokenCount.toDouble()
+        var truncated = 0
+        var saved = 0
+        val replacements = HashMap<Int, String>()
+        for (index in candidateIndices) {
+            if (remaining <= target) break
+            val original = messages[index].text
+            if (original.length <= KEEP_PREFIX_CHARS + KEEP_SUFFIX_CHARS) continue
+            val tokens = AcpTokenizer.countTokens(original)
+            val prefix = original.take(KEEP_PREFIX_CHARS)
+            val suffix = original.takeLast(KEEP_SUFFIX_CHARS)
+            val replacement = "$prefix\n\n...$TRUNCATION_MARKER — original ~$tokens tokens]...\n\n$suffix"
+            replacements[index] = replacement
+            val savedTokens = tokens - AcpTokenizer.countTokens(replacement)
+            remaining -= savedTokens
+            saved += savedTokens
+            truncated++
+        }
+        if (replacements.isEmpty()) return TruncateResult(messages, 0, 0)
+        return TruncateResult(
+            messages = messages.mapIndexed { index, message ->
+                replacements[index]?.let { message.copy(text = it) } ?: message
+            },
+            truncatedCount = truncated,
+            savedTokens = saved,
+        )
+    }
+
     private fun decideNudgeNoop(): Nudge = Nudge(
         shouldInject = false,
         reason = "nudge not implemented yet",
@@ -819,5 +921,10 @@ class AcpPipeline(
     companion object {
         const val SUMMARY_HEADER = "[Compressed conversation section]"
         const val SUMMARY_ID_PREFIX = "acp_summary_"
+        const val TRUNCATION_MARKER = "[truncated for context space]"
+        const val KEEP_LAST_ORPHANED = 2
+        const val MIN_TRUNCATE_TOKENS = 1000
+        const val KEEP_PREFIX_CHARS = 2000
+        const val KEEP_SUFFIX_CHARS = 2000
     }
 }
