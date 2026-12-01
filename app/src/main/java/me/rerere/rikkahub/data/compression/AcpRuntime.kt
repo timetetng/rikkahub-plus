@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.compression
 
 import kotlin.uuid.Uuid
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.acp.core.AcpConfig
 import me.rerere.rikkahub.acp.core.AcpPipeline
@@ -25,8 +26,13 @@ class AcpRuntime(
     fun process(conversationId: Uuid, messages: List<UIMessage>, config: AcpConfig): ProcessResult {
         val state = store.load(conversationId)
         val cores = AcpAdapter.toCores(messages)
-        // usage 必须按 prune 后的视图算，不能算原始消息，否则压缩过的块会被重复计入
-        val effectiveTokens = AcpTokenizer.estimateTokens(pipeline.prune(cores, state))
+        // usage 按 prune 后的视图算；再和 UI 共享的真实 usage 取大值，
+        // 这样 nudge 显示的数字与界面上下文仪表一致（界面读最后一次 assistant usage.contextTokens）
+        val estimatedTokens = AcpTokenizer.estimateTokens(pipeline.prune(cores, state))
+        val realContextTokens = messages.asReversed()
+            .firstOrNull { it.role == MessageRole.ASSISTANT }
+            ?.usage?.contextTokens ?: 0
+        val effectiveTokens = maxOf(estimatedTokens, realContextTokens)
         val result = pipeline.processTurn(
             AcpPipeline.ProcessTurnInput(
                 messages = cores,
@@ -96,7 +102,11 @@ class AcpRuntime(
     fun status(conversationId: Uuid, messages: List<UIMessage>, config: AcpConfig): String {
         val state = store.load(conversationId)
         val cores = AcpAdapter.toCores(messages)
-        val used = AcpTokenizer.estimateTokens(pipeline.prune(cores, state))
+        val estimated = AcpTokenizer.estimateTokens(pipeline.prune(cores, state))
+        val realContextTokens = messages.asReversed()
+            .firstOrNull { it.role == MessageRole.ASSISTANT }
+            ?.usage?.contextTokens ?: 0
+        val used = maxOf(estimated, realContextTokens)
         val blocks = state.activeBlocks()
         val saved = blocks.sumOf { it.compressedTokens }
         return buildString {

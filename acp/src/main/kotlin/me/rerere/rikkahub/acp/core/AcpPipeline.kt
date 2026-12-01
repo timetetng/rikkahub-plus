@@ -209,11 +209,23 @@ class AcpPipeline(
                 errors += "invalid range ${spec.startRef}..${spec.endRef}"
                 continue
             }
-            if (isRangeProtected(messages, startIndex, endIndex, state, config)) {
-                errors += "range ${spec.startRef}..${spec.endRef} is protected"
+            val rangeMessages = messages.subList(startIndex, endIndex + 1)
+            // 对齐 pi：越过保护区的部分不是整段拒绝，而是把保护区/媒体消息排除后继续压剩余部分；
+            // 只有整个区间都不可压时才报错。
+            val protected = protectedRefs(messages, state, config)
+            val excludedIds = rangeMessages.filter { m ->
+                val ref = state.messageRefs.byRaw[m.id]
+                (ref != null && ref in protected) || isHardProtected(m, config) || m.hasMedia
+            }.map { it.id }.toSet()
+            if (excludedIds.isNotEmpty()) {
+                warnings += "excluded ${excludedIds.size} protected/media message(s) from ${spec.startRef}..${spec.endRef}"
+            }
+            val compressible = rangeMessages.filter { it.id !in excludedIds }
+            if (compressible.isEmpty()) {
+                errors += "range ${spec.startRef}..${spec.endRef} is entirely within the protected zone"
                 continue
             }
-            val rangeIds = messages.subList(startIndex, endIndex + 1).map { it.id }
+            val rangeIds = compressible.map { it.id }
             val overlaps = state.activeBlocks().any { block ->
                 block.effectiveMessageIds.any { it in rangeIds }
             }
@@ -236,9 +248,7 @@ class AcpPipeline(
                 summary = spec.summary,
                 directMessageIds = directIds,
                 effectiveMessageIds = directIds,
-                compressedTokens = AcpTokenizer.estimateTokens(
-                    messages.subList(startIndex, endIndex + 1),
-                ),
+                compressedTokens = AcpTokenizer.estimateTokens(compressible),
                 createdAt = now(),
                 active = true,
                 compressCallId = spec.compressCallId,
