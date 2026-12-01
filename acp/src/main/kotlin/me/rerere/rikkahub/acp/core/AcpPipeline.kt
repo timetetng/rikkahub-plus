@@ -123,9 +123,9 @@ class AcpPipeline(
         var view = prune(input.messages, state)
 
         // 4-9. filter / hide calls / recommend / nudge / emergency: 先保持 no-op
-        val recommendation = recommend(input.messages, state, input.config)
+        val recommendation = recommend(view, state, input.config)
         val nudge = decideNudge(
-            messages = input.messages,
+            messages = view,
             state = state,
             config = input.config,
             recommendation = recommendation,
@@ -821,3 +821,4 @@ class AcpPipeline(
         const val SUMMARY_ID_PREFIX = "acp_summary_"
     }
 }
+��i��k�w��_�Ye��jֿ�ǫ�O�z��z���I���q�!{��{���]��u�޵�ͻ�;��
