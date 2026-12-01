@@ -23,7 +23,7 @@ class AcpPipeline(
     data class ProcessTurnResult(
         val messages: List<AcpCoreMessage>,
         val state: AcpState,
-        val nudge: AcpNudge? = null,
+        val nudge: Nudge? = null,
         val terminalEscape: String? = null,
     )
 

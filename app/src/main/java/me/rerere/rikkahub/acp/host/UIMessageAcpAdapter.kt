@@ -56,9 +56,10 @@ object UIMessageAcpAdapter {
                     )
 
                     is UIMessagePart.Tool -> {
-                        val id = "$baseId#t${part.toolCallId}"
+                        val callCoreId = "$baseId#t${part.toolCallId}c"
+                        val resultCoreId = "$baseId#t${part.toolCallId}r"
                         core += AcpCoreMessage(
-                            id = id,
+                            id = callCoreId,
                             role = AcpRole.ASSISTANT,
                             contentType = AcpContentType.TOOL_CALL,
                             text = part.input,
@@ -67,7 +68,7 @@ object UIMessageAcpAdapter {
                         )
                         if (part.output.isNotEmpty()) {
                             core += AcpCoreMessage(
-                                id = id,
+                                id = resultCoreId,
                                 role = AcpRole.TOOL,
                                 contentType = AcpContentType.TOOL_RESULT,
                                 text = part.output.joinToString("\n") { it.toPlainText() },
