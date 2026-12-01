@@ -13,7 +13,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "../..");
 const scenarioDir = path.join(__dirname, "scenarios");
-const expectedDir = path.join(root, "app/src/test/resources/acp-conformance/expected");
+const expectedDir = path.join(root, "acp/src/test/resources/acp-conformance/expected");
 const check = process.argv.includes("--check");
 
 const core = createCore();

@@ -4,9 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'app/src/main/java/me/rerere/rikkahub/acp/**'
-      - 'app/src/test/java/me/rerere/rikkahub/acp/**'
-      - 'app/src/test/resources/acp-conformance/**'
+      - 'acp/**'
       - 'tools/acp-conformance/**'
       - '.github/workflows/acp-conformance.yml'
 
@@ -15,29 +13,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
 
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: pnpm
-          cache-dependency-path: web-ui/pnpm-lock.yaml
-
-      - name: Install web-ui dependencies
-        working-directory: web-ui
-        run: pnpm install --frozen-lockfile
 
       - name: Install conformance tool
         run: npm ci --prefix tools/acp-conformance
@@ -55,4 +35,4 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run ACP unit tests
-        run: ./gradlew :app:testDebugUnitTest --tests 'me.rerere.rikkahub.acp.*' --stacktrace
+        run: ./gradlew :acp:test --stacktrace
