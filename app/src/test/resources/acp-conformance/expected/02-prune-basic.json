@@ -150,8 +150,33 @@
     },
     "nudge": {
       "shouldInject": false,
-      "reason": "max compressible 0 < threshold 50000; growth 0 < floor 22500",
-      "compressibleRanges": [],
+      "reason": "max compressible 16 < threshold 50000; growth 0 < floor 22500",
+      "compressibleRanges": [
+        {
+          "startRef": "m00001",
+          "endRef": "m00004",
+          "startIndex": 0,
+          "endIndex": 3,
+          "count": 4,
+          "tokens": 10,
+          "chars": 36,
+          "toolPct": 0,
+          "textPct": 100,
+          "userMsgs": 2
+        },
+        {
+          "startRef": "m00005",
+          "endRef": "m00006",
+          "startIndex": 4,
+          "endIndex": 5,
+          "count": 2,
+          "tokens": 6,
+          "chars": 22,
+          "toolPct": 0,
+          "textPct": 100,
+          "userMsgs": 1
+        }
+      ],
       "protectedRanges": [],
       "activeBlockSpans": [],
       "tierTargetBlocks": [],
@@ -168,10 +193,10 @@
         "overLimit": 0,
         "emergencyOverride": 0,
         "minPressureBenefit": 5000,
-        "pendingT1": 0,
+        "pendingT1": 16,
         "pendingT2": 0,
         "pendingT3": 0,
-        "maxPending": 0
+        "maxPending": 16
       },
       "contextBreakdown": {
         "system": 0,
@@ -188,7 +213,37 @@
     "op": "applyCompression",
     "result": {
       "state": {
-        "blocks": [],
+        "blocks": [
+          {
+            "blockId": "b1",
+            "tier": 1,
+            "topic": "setup",
+            "summary": "first tasks summary: task one, task two, task three were completed with answers one to three",
+            "directMessageIds": [
+              "id1",
+              "id2",
+              "id3",
+              "id4",
+              "id5",
+              "id6"
+            ],
+            "effectiveMessageIds": [
+              "id1",
+              "id2",
+              "id3",
+              "id4",
+              "id5",
+              "id6"
+            ],
+            "directBlockIds": [],
+            "compressedTokens": 16,
+            "survivedCount": 0,
+            "generation": "young",
+            "active": true,
+            "startRef": "m00001",
+            "endRef": "m00006"
+          }
+        ],
         "messageRefs": {
           "byRaw": {
             "u1": "m00001",
@@ -231,15 +286,15 @@
           "m00011": 3
         },
         "nudge": {
-          "lastPerMessageNudgeTokens": 10000,
+          "lastPerMessageNudgeTokens": 0,
           "lastNudgeShownTokens": 0,
           "baselineTokens": 0,
           "anchors": {},
           "lastShownByTier": {}
         },
         "stats": {
-          "tokensCompressed": 0,
-          "compressionCount": 0,
+          "tokensCompressed": 16,
+          "compressionCount": 1,
           "absorbedTokens": 0,
           "imagesShrunk": 0,
           "imageBytesSaved": 0,
@@ -250,28 +305,14 @@
         "absorbed": [],
         "rules": [],
         "nextRuleId": 1,
-        "nextBlockId": 1,
-        "hiddenOrphanRefs": [],
-        "lastPassIds": [
-          "id1",
-          "id2",
-          "id3",
-          "id4",
-          "id5",
-          "id6",
-          "id7",
-          "id8",
-          "id9",
-          "id10",
-          "id11"
-        ]
+        "terminalStreak": 0,
+        "nextBlockId": 2,
+        "hiddenOrphanRefs": []
       },
       "result": {
-        "blocksCreated": 0,
-        "tokensCompressed": 0,
-        "errors": [
-          "Total compressible content too small (58 chars across 1 range(s), min 5000). Combine more messages into your range(s) to meet the threshold."
-        ],
+        "blocksCreated": 1,
+        "tokensCompressed": 16,
+        "errors": [],
         "warnings": []
       }
     }
@@ -280,40 +321,16 @@
     "op": "processTurn",
     "messages": [
       {
+        "id": "acp_summary_b1",
+        "role": "system",
+        "contentType": "text",
+        "text": "[Compressed conversation section] — setup\nfirst tasks summary: task one, task two, task three were completed with answers one to three"
+      },
+      {
         "id": "id1",
         "role": "user",
         "contentType": "text",
         "text": "<acp tokens=\"2\" type=\"text\">m00001</acp>\ntask one"
-      },
-      {
-        "id": "id2",
-        "role": "assistant",
-        "contentType": "text",
-        "text": "<acp tokens=\"3\" type=\"text\">m00002</acp>\nanswer one"
-      },
-      {
-        "id": "id3",
-        "role": "user",
-        "contentType": "text",
-        "text": "<acp tokens=\"2\" type=\"text\">m00003</acp>\ntask two"
-      },
-      {
-        "id": "id4",
-        "role": "assistant",
-        "contentType": "text",
-        "text": "<acp tokens=\"3\" type=\"text\">m00004</acp>\nanswer two"
-      },
-      {
-        "id": "id5",
-        "role": "user",
-        "contentType": "text",
-        "text": "<acp tokens=\"3\" type=\"text\">m00005</acp>\ntask three"
-      },
-      {
-        "id": "id6",
-        "role": "assistant",
-        "contentType": "text",
-        "text": "<acp tokens=\"3\" type=\"text\">m00006</acp>\nanswer three"
       },
       {
         "id": "id7",
@@ -347,7 +364,37 @@
       }
     ],
     "state": {
-      "blocks": [],
+      "blocks": [
+        {
+          "blockId": "b1",
+          "tier": 1,
+          "topic": "setup",
+          "summary": "first tasks summary: task one, task two, task three were completed with answers one to three",
+          "directMessageIds": [
+            "id1",
+            "id2",
+            "id3",
+            "id4",
+            "id5",
+            "id6"
+          ],
+          "effectiveMessageIds": [
+            "id1",
+            "id2",
+            "id3",
+            "id4",
+            "id5",
+            "id6"
+          ],
+          "directBlockIds": [],
+          "compressedTokens": 16,
+          "survivedCount": 1,
+          "generation": "young",
+          "active": true,
+          "startRef": "m00001",
+          "endRef": "m00006"
+        }
+      ],
       "messageRefs": {
         "byRaw": {
           "u1": "m00001",
@@ -397,8 +444,8 @@
         "lastShownByTier": {}
       },
       "stats": {
-        "tokensCompressed": 0,
-        "compressionCount": 0,
+        "tokensCompressed": 16,
+        "compressionCount": 1,
         "absorbedTokens": 0,
         "imagesShrunk": 0,
         "imageBytesSaved": 0,
@@ -409,7 +456,8 @@
       "absorbed": [],
       "rules": [],
       "nextRuleId": 1,
-      "nextBlockId": 1,
+      "terminalStreak": 0,
+      "nextBlockId": 2,
       "hiddenOrphanRefs": [],
       "lastPassIds": [
         "id1",
@@ -427,10 +475,17 @@
     },
     "nudge": {
       "shouldInject": false,
-      "reason": "max compressible 0 < threshold 50000; growth 0 < floor 22500",
+      "reason": "max compressible 23 < threshold 50000; growth 0 < floor 22500",
       "compressibleRanges": [],
       "protectedRanges": [],
-      "activeBlockSpans": [],
+      "activeBlockSpans": [
+        {
+          "blockId": "b1",
+          "tier": 1,
+          "startRef": "m00001",
+          "endRef": "m00006"
+        }
+      ],
       "tierTargetBlocks": [],
       "contextUsage": 0.05,
       "tier": null,
@@ -446,16 +501,16 @@
         "emergencyOverride": 0,
         "minPressureBenefit": 5000,
         "pendingT1": 0,
-        "pendingT2": 0,
+        "pendingT2": 23,
         "pendingT3": 0,
-        "maxPending": 0
+        "maxPending": 23
       },
       "contextBreakdown": {
         "system": 0,
         "tool": 0,
-        "summaries": 0,
+        "summaries": 34,
         "code": 0,
-        "text": 31,
+        "text": 17,
         "total": 10000,
         "growth": 0
       }

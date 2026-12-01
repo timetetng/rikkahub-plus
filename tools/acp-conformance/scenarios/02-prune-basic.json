@@ -1,6 +1,6 @@
 {
   "name": "02-prune-basic",
-  "config": { "modelContextLimit": 200000 },
+  "config": { "modelContextLimit": 200000, "preserveRecentMessages": 5, "preserveRecentTokens": 0, "compress": { "minCompressRange": 0 } },
   "messages": [
     { "id": "u1", "role": "user", "contentType": "text", "text": "task one" },
     { "id": "a1", "role": "assistant", "contentType": "text", "text": "answer one" },
@@ -17,7 +17,7 @@
   "steps": [
     { "op": "processTurn", "tokenCount": 10000 },
     { "op": "applyCompression", "ranges": [
-      { "startRef": "m00001", "endRef": "m00006", "summary": "first tasks summary", "topic": "setup" }
+      { "startRef": "m00001", "endRef": "m00006", "summary": "first tasks summary: task one, task two, task three were completed with answers one to three", "topic": "setup" }
     ] },
     { "op": "processTurn", "tokenCount": 10000 }
   ]
