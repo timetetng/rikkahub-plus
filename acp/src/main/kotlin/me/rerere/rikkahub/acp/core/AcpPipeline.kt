@@ -358,6 +358,15 @@ class AcpPipeline(
         val out = messages.map { message ->
             val ref = state.messageRefs.byRaw[message.id]
             if (ref == null || ref == AcpRefs.BLOCKED) return@map message
+            // 工具调用/结果的 text 是原始 JSON，绝不能加 ref 前缀；
+            // 否则 provider 的 inputAsJson() 解析失败会退化成 {}，模型看到的工具参数全丢。
+            if (message.contentType == AcpContentType.TOOL_CALL ||
+                message.contentType == AcpContentType.TOOL_RESULT ||
+                message.contentType == AcpContentType.REASONING ||
+                message.hasMedia
+            ) {
+                return@map message
+            }
             if (strategy == RenderStrategy.TEXT_ONLY && message.contentType != AcpContentType.TEXT) {
                 return@map message
             }
