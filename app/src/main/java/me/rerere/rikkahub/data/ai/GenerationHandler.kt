@@ -32,6 +32,8 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.handleTextGenerationResult
 import me.rerere.ai.ui.limitContext
+import me.rerere.rikkahub.acp.core.AcpConfig
+import me.rerere.rikkahub.data.compression.AcpRuntime
 import me.rerere.rikkahub.data.compression.CompressionEngine
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.MessageTransformer
@@ -74,6 +76,7 @@ class GenerationHandler(
     private val memoryRepo: MemoryRepository,
     private val conversationRepo: ConversationRepository,
     private val compressionEngine: CompressionEngine,
+    private val acpRuntime: AcpRuntime,
 ) {
     fun generateText(
         settings: Settings,
@@ -559,13 +562,15 @@ class GenerationHandler(
         maxTokensOverride: Int? = null,
         contextNudge: String? = null,
     ) {
-        // 先应用压缩视图（非破坏性），再按条数裁剪，避免摘要被裁掉
-        val compressedChat = compressionEngine.applyView(conversationId, messages)
-        // 紧急兜底：95% 还压不下去时只裁发送视图，不动原始会话
-        val safeChat = compressionEngine.emergencyTrim(
-            compressedChat,
-            settings.contextWindowTokens.toLong().times(95).div(100).toInt(),
+        // ACP 管线：refs → prune → hide calls → nudge → emergency → render
+        val acpConfig = AcpConfig(
+            modelContextLimit = settings.contextWindowTokens,
+            preserveRecentMessages = settings.compressKeepRecentMessages,
+            preserveRecentTokens = settings.compressKeepRecentTokens,
         )
+        val acpResult = conversationId?.let { acpRuntime.process(it, messages, acpConfig) }
+        val safeChat = acpResult?.messages ?: messages
+        val effectiveNudge = AcpRuntime.nudgeText(acpResult?.nudge, acpResult?.terminalEscape) ?: contextNudge
         val limitedChat = safeChat.limitContext(assistant.contextMessageLimit)
         val internalMessages = buildList {
             val fallbackSystem = buildString {
@@ -661,8 +666,8 @@ class GenerationHandler(
 
             addAll(limitedChat.withMessageNames())
             // 上下文提醒只进发送视图，不落到消息列表/UI
-            if (!contextNudge.isNullOrBlank()) {
-                add(UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text(contextNudge))))
+            if (!effectiveNudge.isNullOrBlank()) {
+                add(UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text(effectiveNudge))))
             }
         }.let { base ->
             val persona = settings.personas.find { it.id == settings.activePersonaId }

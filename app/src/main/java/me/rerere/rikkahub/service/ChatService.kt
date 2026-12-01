@@ -72,12 +72,14 @@ import me.rerere.rikkahub.data.ai.GenerationChunk
 import me.rerere.rikkahub.data.ai.GenerationHandler
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.LocalTools
+import me.rerere.rikkahub.data.compression.AcpRuntime
 import me.rerere.rikkahub.data.compression.CompressionEngine
 import me.rerere.rikkahub.data.compression.TokenEstimator
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.createSearchTools
 import me.rerere.rikkahub.data.ai.tools.createWorkspaceTools
 import me.rerere.rikkahub.data.ai.tools.createSkillTools
+import me.rerere.rikkahub.data.ai.tools.createAcpTools
 import me.rerere.rikkahub.data.ai.tools.createCompressionTools
 import me.rerere.rikkahub.data.ai.tools.createFileTools
 import me.rerere.rikkahub.data.ai.tools.createShellTools
@@ -221,6 +223,7 @@ class ChatService(
     private val skillManager: SkillManager,
     private val envJobWatcher: EnvJobWatcher,
     private val compressionEngine: CompressionEngine,
+    private val acpRuntime: AcpRuntime,
 ) {
     // workspace 系统提示注入 (依赖 workspaceRepository, 故在类内构造)
     private val workspaceReminderTransformer = WorkspaceReminderTransformer(workspaceRepository)
@@ -1248,15 +1251,8 @@ class ChatService(
             checkInvalidMessages(conversationId)
             val conversation = getConversationFlow(conversationId).value
 
-            // 自动压缩：越阈值先把最老区间摘要掉（失败不阻塞发送）
-            val autoCompress = runCatching {
-                maybeAutoCompress(conversationId, conversation, assistant, settings)
-            }.onFailure {
-                Log.w(TAG, "auto compress failed: ${it.message}")
-            }.getOrNull()
-            val contextNudge = autoCompress
-                ?.takeIf { !it.compressed && it.usedTokens >= it.thresholdTokens }
-                ?.let { buildContextNudgeText(it) }
+            // ACP 由 GenerationHandler 在发送前跑管线；旧自动摘要停用
+            val contextNudge: String? = null
 
             // start generating
             val session = getOrCreateSession(conversationId)
@@ -1328,10 +1324,10 @@ class ChatService(
                     addAll(createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), conversation.workspaceCwd))
                     if (settings.exposeCompressionTools) {
                         addAll(
-                            createCompressionTools(
+                            createAcpTools(
                                 conversationId = conversation.id,
                                 conversationRepo = conversationRepo,
-                                compressionEngine = compressionEngine,
+                                acpRuntime = acpRuntime,
                                 settings = settings,
                             )
                         )
@@ -1734,10 +1730,10 @@ class ChatService(
                 }
                 if (settings.exposeCompressionTools && conversationId != null) {
                     addAll(
-                        createCompressionTools(
+                        createAcpTools(
                             conversationId = conversationId,
                             conversationRepo = conversationRepo,
-                            compressionEngine = compressionEngine,
+                            acpRuntime = acpRuntime,
                             settings = settings,
                         )
                     )

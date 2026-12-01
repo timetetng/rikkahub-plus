@@ -37,6 +37,8 @@ import me.rerere.rikkahub.data.db.migrations.Migration_23_24
 import me.rerere.rikkahub.data.db.migrations.Migration_24_25
 import me.rerere.rikkahub.data.db.migrations.Migration_25_26
 import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.compression.AcpRuntime
+import me.rerere.rikkahub.data.compression.AcpStore
 import me.rerere.rikkahub.data.compression.CompressionEngine
 import me.rerere.rikkahub.data.compression.CompressionStore
 import java.io.File
@@ -212,6 +214,14 @@ val dataSourceModule = module {
     }
 
     single {
+        AcpStore(File(get<Context>().filesDir, "acp"))
+    }
+
+    single {
+        AcpRuntime(get())
+    }
+
+    single {
         CompressionEngine(get())
     }
 
@@ -223,6 +233,7 @@ val dataSourceModule = module {
             memoryRepo = get(),
             conversationRepo = get(),
             compressionEngine = get(),
+            acpRuntime = get(),
         )
     }
 
