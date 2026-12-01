@@ -14,7 +14,7 @@ import kotlin.uuid.Uuid
  * 保护规则（第一版）：
  * - 最后一条 USER 消息永远不压；
  * - 最近 [DEFAULT_KEEP_RECENT_MESSAGES] 条 / [DEFAULT_KEEP_RECENT_TOKENS] tokens 不压；
- * - 压缩工具自身的调用消息不压（P1 的 ctx_*，这里先留好判断）。
+ * - 压缩工具自身的调用消息不压（ctx_*）；acp_rule 也硬保护。
  */
 class CompressionEngine(
     private val store: CompressionStore,
@@ -177,12 +177,18 @@ class CompressionEngine(
         if (total <= maxTokens) return messages
         val lastUser = messages.indexOfLast { it.role == MessageRole.USER }
         val keepFrom = maxOf(0, messages.size - keepTail, if (lastUser >= 0) lastUser else 0)
-        var start = 0
-        while (start < keepFrom && total > maxTokens) {
-            total -= TokenEstimator.estimateMessages(listOf(messages[start]))
-            start++
+        val dropped = BooleanArray(messages.size)
+        var index = 0
+        while (index < keepFrom && total > maxTokens) {
+            // acp_rule 硬保护：紧急裁剪也不能丢
+            if (!containsCompressionToolCall(messages, index, index)) {
+                total -= TokenEstimator.estimateMessages(listOf(messages[index]))
+                dropped[index] = true
+            }
+            index++
         }
-        return if (start == 0) messages else messages.subList(start, messages.size).toList()
+        if (dropped.none { it }) return messages
+        return messages.filterIndexed { i, _ -> !dropped[i] }
     }
 
     /** 区间是否允许被压：在界内、不碰保护窗、不含最后 USER / ctx_* 调用、不与活跃块重叠。 */
@@ -252,8 +258,43 @@ class CompressionEngine(
         end: Int,
     ): Boolean = (start..end.coerceAtMost(messages.lastIndex)).any { index ->
         messages[index].parts.any { part ->
-            part is UIMessagePart.Tool && part.toolName.startsWith("ctx_")
+            part is UIMessagePart.Tool &&
+                (part.toolName.startsWith("ctx_") || part.toolName == RULE_TOOL_NAME)
         }
+    }
+
+    // ---- 持久规则（acp_rule）----
+
+    data class RuleAddResult(val rule: RuleRecord? = null, val error: String? = null)
+
+    fun listRules(conversationId: Uuid): List<RuleRecord> = store.load(conversationId).rules
+
+    /** 记录一条规则；校验与 acp-kernel 一致：trim 后非空、≤300 字、不重复、最多 50 条。 */
+    fun addRule(conversationId: Uuid, text: String): RuleAddResult {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            return RuleAddResult(error = "rule text is empty — provide the reminder to record.")
+        }
+        if (trimmed.length > MAX_RULE_CHARS) {
+            return RuleAddResult(
+                error = "${trimmed.length} chars exceeds the $MAX_RULE_CHARS-char limit — keep rules short and principle-level."
+            )
+        }
+        val state = store.load(conversationId)
+        val duplicate = state.rules.firstOrNull { it.text == trimmed }
+        if (duplicate != null) {
+            return RuleAddResult(error = "identical rule already exists (${duplicate.id}) — no change.")
+        }
+        if (state.rules.size >= MAX_RULES) {
+            return RuleAddResult(error = "rule limit reached ($MAX_RULES) — remove or clear outdated rules first.")
+        }
+        val highest = state.rules.mapNotNull { rule ->
+            RULE_ID_PATTERN.find(rule.id)?.groupValues?.get(1)?.toIntOrNull()
+        }.maxOrNull() ?: 0
+        val next = maxOf(state.nextRuleId, highest + 1)
+        val rule = RuleRecord(id = "rule$next", text = trimmed)
+        store.update(conversationId) { it.copy(rules = it.rules + rule, nextRuleId = next + 1) }
+        return RuleAddResult(rule = rule)
     }
 
     private fun summaryMessage(block: CompressionBlock, last: UIMessage): UIMessage = UIMessage(
@@ -285,5 +326,9 @@ class CompressionEngine(
     companion object {
         const val DEFAULT_KEEP_RECENT_MESSAGES = 20
         const val DEFAULT_KEEP_RECENT_TOKENS = 20_000
+        const val RULE_TOOL_NAME = "acp_rule"
+        const val MAX_RULES = 50
+        const val MAX_RULE_CHARS = 300
+        private val RULE_ID_PATTERN = Regex("^rule(\\d+)$")
     }
 }

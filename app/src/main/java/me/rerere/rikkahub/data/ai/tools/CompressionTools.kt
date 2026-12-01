@@ -86,6 +86,12 @@ fun createCompressionTools(
                 append(" (").append(used * 100 / window).append("%)\n")
                 append("blocks=").append(state.activeBlocks().size)
                 append(" saved≈").append(formatTokens(saved)).append('\n')
+                if (state.rules.isNotEmpty()) {
+                    append("rules=").append(state.rules.size).append('\n')
+                    state.rules.forEach { rule ->
+                        append(rule.id).append(" · ").append(rule.text.take(80)).append('\n')
+                    }
+                }
 
                 state.activeBlocks().forEach { block ->
                     append(block.id).append(" T").append(block.tier)
@@ -313,7 +319,46 @@ fun createCompressionTools(
         },
     )
 
-    return listOf(statusTool, compressTool, decompressTool, searchTool)
+    val ruleTool = Tool(
+        name = CompressionEngine.RULE_TOOL_NAME,
+        description = """
+            Record a short, principle-level reminder that must survive context compression. Use it for behavioral corrections the user has had to repeat more than once, project invariants the user explicitly asked you to remember, and pitfalls you ran into once and must not run into again. Keep each rule short and principle-level. Recorded rules are hard-protected from compression and stay visible in the conversation. Omit the rule argument to list recorded rules.
+        """.trimIndent().replace("\n", " "),
+        needsApproval = { false },
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("rule", buildJsonObject {
+                        put("type", "string")
+                        put("description", "The reminder to record — short and principle-level. Omit this argument to list all recorded rules instead.")
+                    })
+                },
+                required = emptyList(),
+            )
+        },
+        execute = { args ->
+            val text = args.jsonObject["rule"]?.jsonPrimitive?.contentOrNull
+            val output = if (text == null) {
+                val rules = compressionEngine.listRules(conversationId)
+                if (rules.isEmpty()) {
+                    "No rules recorded."
+                } else {
+                    rules.mapIndexed { index, rule -> "${index + 1}. [${rule.id}] ${rule.text}" }
+                        .joinToString("\n")
+                }
+            } else {
+                val result = compressionEngine.addRule(conversationId, text)
+                if (result.error != null) {
+                    result.error
+                } else {
+                    "Recorded ${result.rule!!.id}: ${result.rule.text}"
+                }
+            }
+            listOf(UIMessagePart.Text(output))
+        },
+    )
+
+    return listOf(statusTool, compressTool, decompressTool, searchTool, ruleTool)
 }
 
 private fun tokenSum(messages: List<UIMessage>, start: Int, end: Int): Int =

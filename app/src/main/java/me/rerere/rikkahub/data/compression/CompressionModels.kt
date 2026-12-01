@@ -14,10 +14,20 @@ data class CompressionState(
     val blocks: List<CompressionBlock> = emptyList(),
     /** 最近一次 provider 回报的上下文占用，用于上下文条校准。 */
     val lastProviderUsage: UsageAnchor? = null,
+    /** acp_rule 记录的持久规则；硬保护，不参与压缩。 */
+    val rules: List<RuleRecord> = emptyList(),
+    /** 规则 id 单调递增，删除后也不复用。 */
+    val nextRuleId: Int = 1,
     val updatedAt: Long = 0L,
 ) {
     fun activeBlocks(): List<CompressionBlock> = blocks.filter { it.active }
 }
+
+@Serializable
+data class RuleRecord(
+    val id: String,
+    val text: String,
+)
 
 @Serializable
 data class CompressionBlock(
