@@ -87,6 +87,7 @@ class AcpConformanceTest {
                     val expected = expectedSteps[stepIndex].jsonObject
                     assertMessages(expected["messages"] ?: JsonArray(emptyList()), result.messages)
                     assertState(expected["state"]?.jsonObject, result.state)
+                    assertNudge(expected["nudge"]?.jsonObject, result.nudge)
                 }
 
                 "applyCompression" -> {
@@ -128,7 +129,47 @@ class AcpConformanceTest {
         }
     }
 
-    private fun assertState(expected: JsonObject?, actual: AcpState) {
+    private fun assertNudge(expected: JsonObject?, actual: AcpPipeline.Nudge?) {
+        if (expected == null || actual == null) return
+        assertEquals("nudge.shouldInject", expected["shouldInject"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull(), actual.shouldInject)
+        assertEquals("nudge.reason", expected["reason"]?.jsonPrimitive?.contentOrNull, actual.reason)
+        val expectedUsage = expected["contextUsage"]?.jsonPrimitive?.contentOrNull?.toDouble()
+            ?: actual.contextUsage
+        assertEquals("nudge.contextUsage", expectedUsage, actual.contextUsage, 0.0001)
+        assertEquals("nudge.tier", expected["tier"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.tier)
+
+        val breakdown = expected["breakdown"]?.jsonObject
+        if (breakdown != null) {
+            assertEquals("pendingT1", breakdown["pendingT1"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.pendingT1)
+            assertEquals("pendingT2", breakdown["pendingT2"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.pendingT2)
+            assertEquals("pendingT3", breakdown["pendingT3"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.pendingT3)
+            assertEquals("maxPending", breakdown["maxPending"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.maxPending)
+            assertEquals("growth", breakdown["growth"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.growth)
+            assertEquals("growthReference", breakdown["growthReference"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.growthReference)
+            assertEquals("effectiveThreshold", breakdown["effectiveThreshold"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.effectiveThreshold)
+            assertEquals("growthFloor", breakdown["growthFloor"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.growthFloor)
+            assertEquals("minPressureBenefit", breakdown["minPressureBenefit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.minPressureBenefit)
+            assertEquals("overLimit", breakdown["overLimit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.overLimit)
+            assertEquals("emergencyOverride", breakdown["emergencyOverride"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.breakdown.emergencyOverride)
+        }
+
+        val ctx = expected["contextBreakdown"]?.jsonObject
+        if (ctx != null) {
+            assertEquals("ctx.system", ctx["system"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.contextBreakdown.system)
+            assertEquals("ctx.tool", ctx["tool"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.contextBreakdown.tool)
+            assertEquals("ctx.summaries", ctx["summaries"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.contextBreakdown.summaries)
+            assertEquals("ctx.code", ctx["code"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.contextBreakdown.code)
+            assertEquals("ctx.text", ctx["text"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.contextBreakdown.text)
+            assertEquals("ctx.total", ctx["total"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(), actual.contextBreakdown.total)
+        }
+
+        assertEquals(
+            "nudge.compressibleRanges",
+            expected["compressibleRanges"]?.jsonArray?.size ?: 0,
+            actual.compressibleRanges.size,
+        )
+    }
+
         if (expected == null) return
         val expectedRefs = expected["messageRefs"]?.jsonObject
         val expectedByRaw = expectedRefs?.get("byRaw")?.jsonObject
