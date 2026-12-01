@@ -3,6 +3,8 @@ package me.rerere.rikkahub.ui.pages.chat
 import android.net.Uri
 import android.util.Log
 import me.rerere.rikkahub.data.ai.contextTokensFromUsage
+import me.rerere.rikkahub.data.compression.AcpRuntime
+import me.rerere.rikkahub.acp.core.AcpConfig
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -395,10 +397,16 @@ private fun ChatPageContent(
     val realContextTokens = remember(conversation.currentMessages) {
         conversation.currentMessages.contextTokensFromUsage()
     }
+    val acpRuntime: AcpRuntime = koinInject()
     var estimatedTokens by remember { mutableIntStateOf(0) }
-    LaunchedEffect(conversation.id, conversation.currentMessages) {
+    LaunchedEffect(conversation.id, conversation.currentMessages, setting.contextWindowTokens) {
         estimatedTokens = withContext(Dispatchers.Default) {
-            TokenEstimator.estimateMessages(conversation.currentMessages)
+            val acpConfig = AcpConfig(
+                modelContextLimit = setting.contextWindowTokens,
+                preserveRecentMessages = setting.compressKeepRecentMessages,
+                preserveRecentTokens = setting.compressKeepRecentTokens,
+            )
+            acpRuntime.estimateContextTokens(conversation.id, conversation.currentMessages, acpConfig)
         }
     }
     val contextUsedTokens = realContextTokens ?: estimatedTokens

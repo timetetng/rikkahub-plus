@@ -24,12 +24,19 @@ class AcpRuntime(
 
     fun loadState(conversationId: Uuid): AcpState = store.load(conversationId)
 
+    /** UI 上下文仪表用：无真实 usage 时，用 ACP prune/hide 后的视图做估算。 */
+    fun estimateContextTokens(
+        conversationId: Uuid,
+        messages: List<UIMessage>,
+        config: AcpConfig,
+    ): Int = pipeline.estimateVisibleTokens(AcpAdapter.toCores(messages), store.load(conversationId))
+
     fun process(conversationId: Uuid, messages: List<UIMessage>, config: AcpConfig): ProcessResult {
         val state = store.load(conversationId)
         val cores = AcpAdapter.toCores(messages)
         // usage 按 prune 后的视图算；再和 UI 共享的真实 usage 取大值，
         // 这样 nudge 显示的数字与界面上下文仪表一致（界面读最后一次 assistant usage.contextTokens）
-        val estimatedTokens = AcpTokenizer.estimateTokens(pipeline.prune(cores, state))
+        val estimatedTokens = pipeline.estimateVisibleTokens(cores, state)
         val effectiveTokens = messages.contextTokensFromUsage() ?: estimatedTokens
         val result = pipeline.processTurn(
             AcpPipeline.ProcessTurnInput(
@@ -100,7 +107,7 @@ class AcpRuntime(
     fun status(conversationId: Uuid, messages: List<UIMessage>, config: AcpConfig): String {
         val state = store.load(conversationId)
         val cores = AcpAdapter.toCores(messages)
-        val estimated = AcpTokenizer.estimateTokens(pipeline.prune(cores, state))
+        val estimated = pipeline.estimateVisibleTokens(cores, state)
         val used = messages.contextTokensFromUsage() ?: estimated
         val blocks = state.activeBlocks()
         val saved = blocks.sumOf { it.compressedTokens }

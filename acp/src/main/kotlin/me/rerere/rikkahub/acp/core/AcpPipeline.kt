@@ -546,22 +546,16 @@ class AcpPipeline(
         messages: List<AcpCoreMessage>,
         state: AcpState,
     ): List<AcpCoreMessage> {
-        val compressCalls = messages.filter {
-            it.toolName == "compress" && it.contentType == AcpContentType.TOOL_CALL
-        }
-        if (compressCalls.isEmpty()) return messages
-        val activeCallIds = state.activeBlocks().mapNotNull { it.compressCallId }.toSet()
-        val orphaned = compressCalls.filter {
-            it.toolCallId != null && it.toolCallId !in activeCallIds
-        }
-        val keepOrphaned = orphaned.takeLast(KEEP_LAST_ORPHANED).mapNotNull { it.toolCallId }.toSet()
-        val keep = activeCallIds + keepOrphaned
-        return messages.filter { message ->
-            if (message.toolName != "compress") return@filter true
-            val callId = message.toolCallId ?: return@filter true
-            callId in keep
-        }
+        // 只要已经有压缩块，compress 的调用/结果就全部从后续请求里隐藏：
+        // 它的 summary 已经作为 block 注入，原始 JSON（可能很大）留在历史里只会让上下文不降反升。
+        // 失败调用也一并隐藏；它只对当前回合有意义，且避免压缩后把整段调用重新塞回上下文。
+        if (state.activeBlocks().isEmpty()) return messages
+        return messages.filter { it.toolName != "compress" }
     }
+
+    /** 估算"下一次请求实际会看到"的 token：prune 之后还要隐藏 compress 调用。 */
+    fun estimateVisibleTokens(messages: List<AcpCoreMessage>, state: AcpState): Int =
+        AcpTokenizer.estimateTokens(hideConsumedCompressCalls(prune(messages, state), state))
 
     data class TruncateResult(
         val messages: List<AcpCoreMessage>,
