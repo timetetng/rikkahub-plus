@@ -33,6 +33,7 @@ import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.handleTextGenerationResult
 import me.rerere.ai.ui.limitContext
 import me.rerere.rikkahub.acp.core.AcpConfig
+import me.rerere.rikkahub.data.compression.AcpAdapter
 import me.rerere.rikkahub.data.compression.AcpRuntime
 import me.rerere.rikkahub.data.compression.CompressionEngine
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
@@ -328,8 +329,10 @@ class GenerationHandler(
                     assistant = assistant,
                     settings = settings,
                     messages = messages,
-                    onUpdateMessages = {
-                        messages = it.transforms(
+                    onUpdateMessages = { updated ->
+                        // ACP 的 ref 标签只给模型看，UI/落库必须用无标签视图
+                        val display = AcpAdapter.stripAcpTags(updated)
+                        messages = display.transforms(
                             transformers = outputTransformers,
                             context = context,
                             model = model,

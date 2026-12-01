@@ -27,7 +27,7 @@ object AcpAdapter {
                             id = "${message.id}#t$index",
                             role = role,
                             contentType = AcpContentType.TEXT,
-                            text = part.text,
+                            text = stripAcpTags(part.text),
                         )
                     )
 
@@ -36,7 +36,7 @@ object AcpAdapter {
                             id = "${message.id}#r$index",
                             role = role,
                             contentType = AcpContentType.REASONING,
-                            text = part.reasoning,
+                            text = stripAcpTags(part.reasoning),
                         )
                     )
 
@@ -166,6 +166,31 @@ object AcpAdapter {
         is UIMessagePart.Text -> part.text
         is UIMessagePart.Reasoning -> part.reasoning
         else -> ""
+    }
+
+    private val ACP_TAG_REGEX = Regex("""^<acp\b[^>]*>.*?</acp>\s*""", RegexOption.DOT_MATCHES_ALL)
+
+    /** 去掉只给模型看的 ref 标签，避免它们出现在 UI / 落库消息里。 */
+    fun stripAcpTags(text: String): String =
+        if (text.startsWith("<acp")) text.replaceFirst(ACP_TAG_REGEX, "") else text
+
+    fun stripAcpTags(messages: List<UIMessage>): List<UIMessage> = messages.map { message ->
+        if (message.parts.none {
+                (it is UIMessagePart.Text && it.text.startsWith("<acp")) ||
+                    (it is UIMessagePart.Reasoning && it.reasoning.startsWith("<acp"))
+            }) {
+            message
+        } else {
+            message.copy(
+                parts = message.parts.map { part ->
+                    when (part) {
+                        is UIMessagePart.Text -> part.copy(text = stripAcpTags(part.text))
+                        is UIMessagePart.Reasoning -> part.copy(reasoning = stripAcpTags(part.reasoning))
+                        else -> part
+                    }
+                }
+            )
+        }
     }
 
     private fun MessageRole.toAcpRole(): AcpRole = when (this) {
