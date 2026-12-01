@@ -72,6 +72,157 @@ class CompressionEngine(
         return view
     }
 
+    data class CompressRange(val startIndex: Int, val endIndex: Int, val tokens: Int)
+
+    /**
+     * 选最老的可压缩区间：跳过已压缩块、最近工作集、最后 USER、ctx_* 调用。
+     * 从最老开始累计，直到够 [desiredTokens]（或碰到保护边界），最多 [maxRanges] 段。
+     */
+    fun selectRanges(
+        conversationId: Uuid,
+        messages: List<UIMessage>,
+        desiredTokens: Int,
+        keepRecentMessages: Int = DEFAULT_KEEP_RECENT_MESSAGES,
+        keepRecentTokens: Int = DEFAULT_KEEP_RECENT_TOKENS,
+        maxRanges: Int = 2,
+    ): List<CompressRange> {
+        if (messages.isEmpty()) return emptyList()
+        val indexById = messages.withIndex().associate { it.value.id to it.index }
+        val covered = BooleanArray(messages.size)
+        store.load(conversationId).activeBlocks().forEach { block ->
+            val start = indexById[block.startMessageId] ?: return@forEach
+            val end = indexById[block.endMessageId] ?: return@forEach
+            for (i in start..end) covered[i] = true
+        }
+
+        val protectedFrom = protectedFromIndex(messages, keepRecentMessages, keepRecentTokens)
+        val lastUser = messages.indexOfLast { it.role == MessageRole.USER }
+        val result = mutableListOf<CompressRange>()
+        var cursor = 0
+        while (cursor < protectedFrom && result.size < maxRanges) {
+            if (covered[cursor] || cursor == lastUser) {
+                cursor++
+                continue
+            }
+            var end = cursor
+            var tokens = 0
+            while (end < protectedFrom) {
+                if (covered[end] || end == lastUser || containsCompressionToolCall(messages, end, end)) break
+                tokens += TokenEstimator.estimateMessages(listOf(messages[end]))
+                if (tokens >= desiredTokens) break
+                end++
+            }
+            if (end > cursor) {
+                result += CompressRange(cursor, end, tokens)
+                cursor = end + 1
+            } else {
+                cursor++
+            }
+        }
+        return result
+    }
+
+    /**
+     * 写入一个压缩块。区间必须是当前消息里的连续段，且不能和活跃块重叠。
+     */
+    fun addBlock(
+        conversationId: Uuid,
+        messages: List<UIMessage>,
+        range: CompressRange,
+        summary: String,
+        topic: String,
+    ): CompressionBlock? {
+        if (range.startIndex !in messages.indices || range.endIndex !in messages.indices) return null
+        if (range.startIndex > range.endIndex) return null
+        val state = store.load(conversationId)
+        val indexById = messages.withIndex().associate { it.value.id to it.index }
+        val overlaps = state.activeBlocks().any { block ->
+            val start = indexById[block.startMessageId] ?: return@any false
+            val end = indexById[block.endMessageId] ?: return@any false
+            start <= range.endIndex && end >= range.startIndex
+        }
+        if (overlaps) return null
+
+        val nextNumber = (state.blocks.mapNotNull { it.id.removePrefix("b").toIntOrNull() }.maxOrNull() ?: 0) + 1
+        val block = CompressionBlock(
+            id = "b$nextNumber",
+            startMessageId = messages[range.startIndex].id,
+            endMessageId = messages[range.endIndex].id,
+            startIndex = range.startIndex,
+            endIndex = range.endIndex,
+            topic = topic,
+            summary = summary,
+            originalTokens = range.tokens,
+            summaryTokens = TokenEstimator.estimateText(summary),
+            sourceCount = range.endIndex - range.startIndex + 1,
+            createdAt = System.currentTimeMillis(),
+        )
+        store.update(conversationId) { it.copy(blocks = it.blocks + block) }
+        return block
+    }
+
+    /**
+     * 紧急兜底：95% 仍压不下去时，只改发送视图，从最老开始丢消息。
+     * 保留最后一条 USER 和最后 [keepTail] 条；原始会话不动。
+     */
+    fun emergencyTrim(
+        messages: List<UIMessage>,
+        maxTokens: Int,
+        keepTail: Int = 4,
+    ): List<UIMessage> {
+        if (maxTokens <= 0 || messages.isEmpty()) return messages
+        var total = TokenEstimator.estimateMessages(messages)
+        if (total <= maxTokens) return messages
+        val lastUser = messages.indexOfLast { it.role == MessageRole.USER }
+        val keepFrom = maxOf(0, messages.size - keepTail, if (lastUser >= 0) lastUser else 0)
+        var start = 0
+        while (start < keepFrom && total > maxTokens) {
+            total -= TokenEstimator.estimateMessages(listOf(messages[start]))
+            start++
+        }
+        return if (start == 0) messages else messages.subList(start, messages.size).toList()
+    }
+
+    /** 区间是否允许被压：在界内、不碰保护窗、不含最后 USER / ctx_* 调用、不与活跃块重叠。 */
+    fun canCompress(
+        conversationId: Uuid,
+        messages: List<UIMessage>,
+        start: Int,
+        end: Int,
+        keepRecentMessages: Int = DEFAULT_KEEP_RECENT_MESSAGES,
+        keepRecentTokens: Int = DEFAULT_KEEP_RECENT_TOKENS,
+    ): Boolean {
+        if (start !in messages.indices || end !in messages.indices || start > end) return false
+        val protectedFrom = protectedFromIndex(messages, keepRecentMessages, keepRecentTokens)
+        if (end >= protectedFrom) return false
+        val lastUser = messages.indexOfLast { it.role == MessageRole.USER }
+        if (lastUser in start..end) return false
+        if (containsCompressionToolCall(messages, start, end)) return false
+        val indexById = messages.withIndex().associate { it.value.id to it.index }
+        return store.load(conversationId).activeBlocks().none { block ->
+            val blockStart = indexById[block.startMessageId] ?: return@none false
+            val blockEnd = indexById[block.endMessageId] ?: return@none false
+            blockStart <= end && blockEnd >= start
+        }
+    }
+
+    /** 解压 = 标记失效，块本身保留。 */
+    fun deactivateBlock(conversationId: Uuid, blockId: String): CompressionBlock? {
+        var changed: CompressionBlock? = null
+        store.update(conversationId) { state ->
+            state.copy(
+                blocks = state.blocks.map { block ->
+                    if (block.id == blockId && block.active) {
+                        block.copy(active = false).also { changed = it }
+                    } else {
+                        block
+                    }
+                }
+            )
+        }
+        return changed
+    }
+
     /** 当前视图相对原始消息省下的 token 数（无效块不算）。 */
     fun savedTokens(conversationId: Uuid): Int =
         store.load(conversationId).activeBlocks().sumOf { it.savingsTokens }
@@ -97,7 +248,7 @@ class CompressionEngine(
         messages: List<UIMessage>,
         start: Int,
         end: Int,
-    ): Boolean = (start..end).any { index ->
+    ): Boolean = (start..end.coerceAtMost(messages.lastIndex)).any { index ->
         messages[index].parts.any { part ->
             part is UIMessagePart.Tool && part.toolName.startsWith("ctx_")
         }

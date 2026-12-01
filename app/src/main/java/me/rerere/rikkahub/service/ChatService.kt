@@ -72,10 +72,13 @@ import me.rerere.rikkahub.data.ai.GenerationChunk
 import me.rerere.rikkahub.data.ai.GenerationHandler
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.LocalTools
+import me.rerere.rikkahub.data.compression.CompressionEngine
+import me.rerere.rikkahub.data.compression.TokenEstimator
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.createSearchTools
 import me.rerere.rikkahub.data.ai.tools.createWorkspaceTools
 import me.rerere.rikkahub.data.ai.tools.createSkillTools
+import me.rerere.rikkahub.data.ai.tools.createCompressionTools
 import me.rerere.rikkahub.data.ai.tools.createFileTools
 import me.rerere.rikkahub.data.ai.tools.createShellTools
 import me.rerere.rikkahub.data.ai.tools.createPythonTool
@@ -217,6 +220,7 @@ class ChatService(
     private val filesManager: FilesManager,
     private val skillManager: SkillManager,
     private val envJobWatcher: EnvJobWatcher,
+    private val compressionEngine: CompressionEngine,
 ) {
     // workspace 系统提示注入 (依赖 workspaceRepository, 故在类内构造)
     private val workspaceReminderTransformer = WorkspaceReminderTransformer(workspaceRepository)
@@ -1244,6 +1248,16 @@ class ChatService(
             checkInvalidMessages(conversationId)
             val conversation = getConversationFlow(conversationId).value
 
+            // 自动压缩：越阈值先把最老区间摘要掉（失败不阻塞发送）
+            val autoCompress = runCatching {
+                maybeAutoCompress(conversationId, conversation, assistant, settings)
+            }.onFailure {
+                Log.w(TAG, "auto compress failed: ${it.message}")
+            }.getOrNull()
+            val contextNudge = autoCompress
+                ?.takeIf { !it.compressed && it.usedTokens >= it.thresholdTokens }
+                ?.let { buildContextNudge(it) }
+
             // start generating
             val session = getOrCreateSession(conversationId)
 
@@ -1279,7 +1293,7 @@ class ChatService(
                     } else {
                         it
                     }
-                } + extraMessages,
+                } + extraMessages + listOfNotNull(contextNudge),
                 assistant = assistant,
                 maxSteps = assistant.totalStepsLimit,
                 conversationSystemPrompt = conversation.customSystemPrompt,
@@ -1311,6 +1325,16 @@ class ChatService(
                         addAll(createConversationTools(conversationRepo, assistant.id))
                     }
                     addAll(createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), conversation.workspaceCwd))
+                    if (settings.exposeCompressionTools) {
+                        addAll(
+                            createCompressionTools(
+                                conversationId = conversation.id,
+                                conversationRepo = conversationRepo,
+                                compressionEngine = compressionEngine,
+                                settings = settings,
+                            )
+                        )
+                    }
                     addAll(localTools.getTools(assistant.localTools))
                     if (assistant.localTools.contains(LocalToolOption.ShellTools)) {
                         addAll(createShellTools())
@@ -1707,6 +1731,16 @@ class ChatService(
                 if (assistant.enableWebSearch) {
                     addAll(createSearchTools(settings))
                 }
+                if (settings.exposeCompressionTools) {
+                    addAll(
+                        createCompressionTools(
+                            conversationId = conversationId,
+                            conversationRepo = conversationRepo,
+                            compressionEngine = compressionEngine,
+                            settings = settings,
+                        )
+                    )
+                }
                 addAll(localTools.getTools(assistant.localTools))
                 if (assistant.localTools.contains(LocalToolOption.ShellTools)) {
                     addAll(createShellTools())
@@ -1779,6 +1813,106 @@ class ChatService(
         }
 
         return result
+    }
+
+    // ---- 自动压缩 ----
+
+    private data class AutoCompressResult(
+        val usedTokens: Int,
+        val thresholdTokens: Int,
+        val windowTokens: Int,
+        val compressed: Boolean,
+    )
+
+    /**
+     * 超过阈值就把最老的区间摘要掉，写进侧车；**不阻塞发送**。
+     * 失败只返回 compressed=false，由调用方决定是否给模型注入 nudge。
+     */
+    private suspend fun maybeAutoCompress(
+        conversationId: Uuid,
+        conversation: Conversation,
+        assistant: Assistant,
+        settings: Settings,
+    ): AutoCompressResult? = withContext(Dispatchers.IO) {
+        if (!settings.contextCompressionEnabled) return@withContext null
+        val window = settings.contextWindowTokens.coerceAtLeast(1_000)
+        val messages = conversation.currentMessages
+        if (messages.isEmpty()) return@withContext null
+
+        val keepMessages = settings.compressKeepRecentMessages
+        val keepTokens = settings.compressKeepRecentTokens
+        val view = compressionEngine.applyView(conversationId, messages, keepMessages, keepTokens)
+        val estimated = TokenEstimator.estimateMessages(view)
+        val anchor = messages.asReversed()
+            .firstOrNull { it.role == MessageRole.ASSISTANT }
+            ?.usage?.contextTokens ?: 0
+        val used = maxOf(estimated, anchor)
+        val threshold = (window.toLong() * settings.compressThresholdPercent / 100).toInt()
+        val result = AutoCompressResult(used, threshold, window, compressed = false)
+        if (used < threshold) return@withContext result
+
+        val target = (window.toLong() * settings.compressTargetPercent / 100).toInt()
+        val desired = (used - target).coerceAtLeast(2_000)
+        val ranges = compressionEngine.selectRanges(
+            conversationId = conversationId,
+            messages = messages,
+            desiredTokens = desired,
+            keepRecentMessages = keepMessages,
+            keepRecentTokens = keepTokens,
+        )
+        if (ranges.isEmpty()) return@withContext result
+
+        val model = settings.findModelById(settings.compressModelId)
+            ?: settings.findModelById(assistant.chatModelId ?: settings.chatModelId)
+            ?: return@withContext result
+        val provider = model.findProvider(settings.providers) ?: return@withContext result
+        val providerHandler = providerManager.getProviderByType(provider)
+
+        var compressed = false
+        for (range in ranges) {
+            val chunk = messages.subList(range.startIndex, range.endIndex + 1)
+            val summary = runCatching {
+                val prompt = settings.compressPrompt.applyPlaceholders(
+                    "content" to chunk.joinToString("\n\n") { it.summaryAsText() },
+                    "target_tokens" to target.toString(),
+                    "additional_context" to "",
+                    "locale" to Locale.getDefault().displayName,
+                )
+                providerHandler.generateText(
+                    providerSetting = provider,
+                    messages = listOf(UIMessage.user(prompt)),
+                    params = backgroundTextGenerationParams(model),
+                ).message.toText().trim()
+            }.getOrNull()
+            if (summary.isNullOrBlank()) continue
+            val topic = chunk.firstOrNull { it.role == MessageRole.USER }
+                ?.toText()?.lineSequence()?.firstOrNull()?.take(40).orEmpty()
+            if (compressionEngine.addBlock(conversationId, messages, range, summary, topic) != null) {
+                compressed = true
+            }
+        }
+        result.copy(compressed = compressed)
+    }
+
+    private fun buildContextNudge(result: AutoCompressResult): UIMessage {
+        val pct = (result.usedTokens.toLong() * 100 / result.thresholdTokens.coerceAtLeast(1)).toInt()
+        return UIMessage(
+            role = MessageRole.USER,
+            parts = listOf(
+                UIMessagePart.Text(
+                    "[context] 当前上下文约 ${formatTokenCount(result.usedTokens)} / " +
+                        "${formatTokenCount(result.windowTokens)} tokens（阈值占用 ${pct}%）。" +
+                        "旧消息已接近窗口上限，但这次没有自动压缩成功。" +
+                        "可以调用 ctx_status 查看可压缩区间，或继续当前任务。"
+                )
+            ),
+        )
+    }
+
+    private fun formatTokenCount(tokens: Int): String = when {
+        tokens >= 1_000_000 -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
+        tokens >= 1_000 -> String.format(Locale.US, "%.1fK", tokens / 1000.0)
+        else -> tokens.toString()
     }
 
     // ---- 压缩对话历史 ----

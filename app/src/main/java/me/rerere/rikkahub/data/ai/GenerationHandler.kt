@@ -557,7 +557,12 @@ class GenerationHandler(
     ) {
         // 先应用压缩视图（非破坏性），再按条数裁剪，避免摘要被裁掉
         val compressedChat = compressionEngine.applyView(conversationId, messages)
-        val limitedChat = compressedChat.limitContext(assistant.contextMessageLimit)
+        // 紧急兜底：95% 还压不下去时只裁发送视图，不动原始会话
+        val safeChat = compressionEngine.emergencyTrim(
+            compressedChat,
+            settings.contextWindowTokens.toLong().times(95).div(100).toInt(),
+        )
+        val limitedChat = safeChat.limitContext(assistant.contextMessageLimit)
         val internalMessages = buildList {
             val fallbackSystem = buildString {
                 // ── s10: 使用 SystemPromptAssembler 替代硬编码 ──
