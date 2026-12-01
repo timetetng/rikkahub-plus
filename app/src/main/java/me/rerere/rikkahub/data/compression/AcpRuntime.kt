@@ -25,12 +25,14 @@ class AcpRuntime(
     fun process(conversationId: Uuid, messages: List<UIMessage>, config: AcpConfig): ProcessResult {
         val state = store.load(conversationId)
         val cores = AcpAdapter.toCores(messages)
+        // usage 必须按 prune 后的视图算，不能算原始消息，否则压缩过的块会被重复计入
+        val effectiveTokens = AcpTokenizer.estimateTokens(pipeline.prune(cores, state))
         val result = pipeline.processTurn(
             AcpPipeline.ProcessTurnInput(
                 messages = cores,
                 state = state,
                 config = config,
-                tokenCount = AcpTokenizer.estimateTokens(cores),
+                tokenCount = effectiveTokens,
                 renderTags = AcpPipeline.RenderStrategy.ALL,
             )
         )
@@ -94,7 +96,7 @@ class AcpRuntime(
     fun status(conversationId: Uuid, messages: List<UIMessage>, config: AcpConfig): String {
         val state = store.load(conversationId)
         val cores = AcpAdapter.toCores(messages)
-        val used = AcpTokenizer.estimateTokens(cores)
+        val used = AcpTokenizer.estimateTokens(pipeline.prune(cores, state))
         val blocks = state.activeBlocks()
         val saved = blocks.sumOf { it.compressedTokens }
         return buildString {
