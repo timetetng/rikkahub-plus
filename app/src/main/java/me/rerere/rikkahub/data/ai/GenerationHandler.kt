@@ -96,6 +96,8 @@ class GenerationHandler(
         // 追加插话队列的取用口：每个 step 边界（上一轮输出结束 / 一批工具执行完）调用一次。
         // 返回非空则把消息追加到 messages 末尾并推给 UI，模型在下一 step 就能看到。
         interjectionProvider: (suspend () -> List<UIMessage>)? = null,
+        // 只发给模型的上下文提醒（不落库、不在 UI 显示）
+        contextNudge: String? = null,
     ): Flow<GenerationChunk> = flow {
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val providerImpl = providerManager.getProviderByType(provider)
@@ -363,6 +365,7 @@ class GenerationHandler(
                     conversationId = conversationId,
                     generationType = generationType,
                     maxTokensOverride = maxTokensOverride,
+                    contextNudge = contextNudge,
                 )
                 messages = messages.visualTransforms(
                     transformers = outputTransformers,
@@ -554,6 +557,7 @@ class GenerationHandler(
         conversationId: Uuid? = null,
         generationType: me.rerere.rikkahub.data.model.GenerationType = me.rerere.rikkahub.data.model.GenerationType.NORMAL,
         maxTokensOverride: Int? = null,
+        contextNudge: String? = null,
     ) {
         // 先应用压缩视图（非破坏性），再按条数裁剪，避免摘要被裁掉
         val compressedChat = compressionEngine.applyView(conversationId, messages)
@@ -656,6 +660,10 @@ class GenerationHandler(
             }
 
             addAll(limitedChat.withMessageNames())
+            // 上下文提醒只进发送视图，不落到消息列表/UI
+            if (!contextNudge.isNullOrBlank()) {
+                add(UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text(contextNudge))))
+            }
         }.let { base ->
             val persona = settings.personas.find { it.id == settings.activePersonaId }
             // 酒馆模式下人设完全交给 PromptAssembler（预设的 personaDescription 骨架块，兜底见装配器）——

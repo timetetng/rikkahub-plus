@@ -157,6 +157,8 @@ fun ChatInput(
     onRemoveQueued: (Uuid) -> Unit = {},
     onUpdateConversation: (Conversation) -> Unit = {},
     onCompressContext: (String, String, String) -> Unit = { _, _, _ -> },
+    /** 输入框底部工具行的左侧 slot：放上下文圆环。 */
+    contextMeter: (@Composable () -> Unit)? = null,
     onLongSendClick: () -> Unit,
     onSlashDuplicate: (() -> Unit)? = null,
     onSlashInsert: ((MessageRole, String, String?, Int?) -> Unit)? = null,
@@ -428,6 +430,7 @@ fun ChatInput(
                                 )
                             }
 
+                            contextMeter?.invoke()
                         }
 
                         ActionIconButton(

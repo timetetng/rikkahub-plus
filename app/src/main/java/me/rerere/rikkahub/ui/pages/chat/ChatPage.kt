@@ -406,6 +406,17 @@ private fun ChatPageContent(
     val savedTokens = remember(compressionState) {
         compressionState.activeBlocks().sumOf { it.savingsTokens }
     }
+    val contextMeterSlot: (@Composable () -> Unit)? = if (setting.showContextMeter) {
+        {
+            ContextMeter(
+                usedTokens = contextUsedTokens,
+                windowTokens = setting.contextWindowTokens,
+                savedTokens = savedTokens,
+                estimated = realContextTokens == null,
+                onClick = { showCompressionPanel = true },
+            )
+        }
+    } else null
 
     var showFilesSheet by remember { mutableStateOf(false) }
     val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository) {
@@ -450,15 +461,6 @@ private fun ChatPageContent(
             },
             bottomBar = {
                 Column {
-                    if (setting.showContextMeter) {
-                        ContextMeter(
-                            usedTokens = contextUsedTokens,
-                            windowTokens = setting.contextWindowTokens,
-                            savedTokens = savedTokens,
-                            estimated = realContextTokens == null,
-                            onClick = { showCompressionPanel = true },
-                        )
-                    }
                     ChatInput(
                     state = inputState,
                     loading = loadingJob != null,
@@ -700,6 +702,7 @@ private fun ChatPageContent(
                     onMoreClick = {
                         showFilesSheet = true
                     },
+                    contextMeter = contextMeterSlot,
                     )
                 }
             },

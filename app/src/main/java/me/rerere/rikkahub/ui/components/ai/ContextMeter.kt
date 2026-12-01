@@ -56,20 +56,13 @@ fun ContextMeter(
     }
     val track = MaterialTheme.colorScheme.surfaceVariant
 
-    Row(
+    Box(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically,
+            .size(26.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val stroke = 2.5.dp.toPx()
                 val inset = stroke / 2
@@ -95,12 +88,11 @@ fun ContextMeter(
                     )
                 }
             }
-            Text(
-                text = "${(ratio * 100).toInt()}",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-                color = color,
-            )
-        }
+        Text(
+            text = "${(ratio * 100).toInt()}",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+            color = color,
+        )
     }
 }
 

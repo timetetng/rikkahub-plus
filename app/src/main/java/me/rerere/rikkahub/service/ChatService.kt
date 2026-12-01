@@ -1256,7 +1256,7 @@ class ChatService(
             }.getOrNull()
             val contextNudge = autoCompress
                 ?.takeIf { !it.compressed && it.usedTokens >= it.thresholdTokens }
-                ?.let { buildContextNudge(it) }
+                ?.let { buildContextNudgeText(it) }
 
             // start generating
             val session = getOrCreateSession(conversationId)
@@ -1293,7 +1293,7 @@ class ChatService(
                     } else {
                         it
                     }
-                } + extraMessages + listOfNotNull(contextNudge),
+                } + extraMessages,
                 assistant = assistant,
                 maxSteps = assistant.totalStepsLimit,
                 conversationSystemPrompt = conversation.customSystemPrompt,
@@ -1308,6 +1308,7 @@ class ChatService(
                 } else {
                     memoryRepository.getMemoriesOfAssistant(assistant.id.toString())
                 },
+                contextNudge = contextNudge,
                 inputTransformers = buildList {
                     addAll(inputTransformers)
                     add(templateTransformer)
@@ -1859,13 +1860,24 @@ class ChatService(
             desiredTokens = desired,
             keepRecentMessages = keepMessages,
             keepRecentTokens = keepTokens,
+            maxRanges = 3,
         )
-        if (ranges.isEmpty()) return@withContext result
+        if (ranges.isEmpty()) {
+            Log.i(TAG, "auto compress: no compressible ranges (used=$used, threshold=$threshold)")
+            return@withContext result
+        }
 
         val model = settings.findModelById(settings.compressModelId)
             ?: settings.findModelById(assistant.chatModelId ?: settings.chatModelId)
-            ?: return@withContext result
-        val provider = model.findProvider(settings.providers) ?: return@withContext result
+            ?: settings.getCurrentChatModel()
+            ?: run {
+                Log.w(TAG, "auto compress: no model available")
+                return@withContext result
+            }
+        val provider = model.findProvider(settings.providers) ?: run {
+            Log.w(TAG, "auto compress: provider not found for ${model.modelId}")
+            return@withContext result
+        }
         val providerHandler = providerManager.getProviderByType(provider)
 
         var compressed = false
@@ -1884,29 +1896,29 @@ class ChatService(
                     params = backgroundTextGenerationParams(model),
                 ).message.toText().trim()
             }.getOrNull()
-            if (summary.isNullOrBlank()) continue
+            if (summary.isNullOrBlank()) {
+                Log.w(TAG, "auto compress: summary failed for ${range.startIndex}..${range.endIndex}")
+                continue
+            }
             val topic = chunk.firstOrNull { it.role == MessageRole.USER }
                 ?.toText()?.lineSequence()?.firstOrNull()?.take(40).orEmpty()
-            if (compressionEngine.addBlock(conversationId, messages, range, summary, topic) != null) {
+            val block = compressionEngine.addBlock(conversationId, messages, range, summary, topic)
+            if (block == null) {
+                Log.w(TAG, "auto compress: addBlock rejected ${range.startIndex}..${range.endIndex}")
+            } else {
+                Log.i(TAG, "auto compress: ${block.id} ${range.startIndex}..${range.endIndex} saved≈${block.savingsTokens}")
                 compressed = true
             }
         }
         result.copy(compressed = compressed)
     }
 
-    private fun buildContextNudge(result: AutoCompressResult): UIMessage {
+    private fun buildContextNudgeText(result: AutoCompressResult): String {
         val pct = (result.usedTokens.toLong() * 100 / result.thresholdTokens.coerceAtLeast(1)).toInt()
-        return UIMessage(
-            role = MessageRole.USER,
-            parts = listOf(
-                UIMessagePart.Text(
-                    "[context] 当前上下文约 ${formatTokenCount(result.usedTokens)} / " +
-                        "${formatTokenCount(result.windowTokens)} tokens（阈值占用 ${pct}%）。" +
-                        "旧消息已接近窗口上限，但这次没有自动压缩成功。" +
-                        "可以调用 ctx_status 查看可压缩区间，或继续当前任务。"
-                )
-            ),
-        )
+        return "[context] 当前上下文约 ${formatTokenCount(result.usedTokens)} / " +
+            "${formatTokenCount(result.windowTokens)} tokens（阈值占用 ${pct}%）。" +
+            "旧消息已接近窗口上限，但这次没有自动压缩成功。" +
+            "可以调用 ctx_status 查看可压缩区间，或继续当前任务。"
     }
 
     private fun formatTokenCount(tokens: Int): String = when {

@@ -85,6 +85,7 @@ class CompressionEngine(
         keepRecentMessages: Int = DEFAULT_KEEP_RECENT_MESSAGES,
         keepRecentTokens: Int = DEFAULT_KEEP_RECENT_TOKENS,
         maxRanges: Int = 2,
+        maxRangeTokens: Int = 40_000,
     ): List<CompressRange> {
         if (messages.isEmpty()) return emptyList()
         val indexById = messages.withIndex().associate { it.value.id to it.index }
@@ -109,7 +110,8 @@ class CompressionEngine(
             while (end < protectedFrom) {
                 if (covered[end] || end == lastUser || containsCompressionToolCall(messages, end, end)) break
                 tokens += TokenEstimator.estimateMessages(listOf(messages[end]))
-                if (tokens >= desiredTokens) break
+                // 单段别超过摘要模型的输入预算；不够就多段
+                if (tokens >= desiredTokens || tokens >= maxRangeTokens) break
                 end++
             }
             if (end > cursor) {
