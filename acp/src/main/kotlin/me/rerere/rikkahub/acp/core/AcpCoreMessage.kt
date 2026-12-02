@@ -53,6 +53,14 @@ data class AcpCoreMessage(
     val summaryOfBlockId: String? = null,
     /** Host extension: carries image/video/audio/document payload; kernel treats it as protected. */
     val hasMedia: Boolean = false,
+    /** Host extension: media URL of a whole-message media part (image/video/audio/document). */
+    val mediaUrl: String? = null,
+    /** Host extension: "image" | "video" | "audio" | "document". */
+    val mediaKind: String? = null,
+    val mediaFileName: String? = null,
+    val mediaMime: String? = null,
+    /** Host extension: image parts attached to a tool result's output. */
+    val mediaUrls: List<String> = emptyList(),
 ) {
     val isToolMessage: Boolean
         get() = contentType == AcpContentType.TOOL_CALL || contentType == AcpContentType.TOOL_RESULT

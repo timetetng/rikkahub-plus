@@ -60,22 +60,34 @@ object AcpAdapter {
                                     text = part.output.joinToString("\n") { outputText(it) },
                                     toolName = part.toolName,
                                     toolCallId = part.toolCallId,
+                                    // tool 输出里的图片也要跨投影保留，否则 toUi 重建后消失
+                                    mediaUrls = part.output.filterIsInstance<UIMessagePart.Image>().map { it.url },
                                 )
                             )
                         }
                     }
 
-                    is UIMessagePart.Image,
-                    is UIMessagePart.Video,
-                    is UIMessagePart.Audio,
-                    is UIMessagePart.Document,
-                    -> add(
-                        AcpCoreMessage(
-                            id = "${message.id}#m$index",
+                    is UIMessagePart.Image -> add(
+                        mediaCore(message.id, index, role, "image", part.url)
+                    )
+
+                    is UIMessagePart.Video -> add(
+                        mediaCore(message.id, index, role, "video", part.url)
+                    )
+
+                    is UIMessagePart.Audio -> add(
+                        mediaCore(message.id, index, role, "audio", part.url)
+                    )
+
+                    is UIMessagePart.Document -> add(
+                        mediaCore(
+                            messageId = message.id,
+                            index = index,
                             role = role,
-                            contentType = AcpContentType.TEXT,
-                            text = "",
-                            hasMedia = true,
+                            kind = "document",
+                            url = part.url,
+                            fileName = part.fileName,
+                            mime = part.mime,
                         )
                     )
 
@@ -106,7 +118,21 @@ object AcpAdapter {
         for (core in this) {
             when (core.contentType) {
                 AcpContentType.TEXT -> {
-                    if (core.text.isNotBlank()) parts += UIMessagePart.Text(core.text)
+                    val mediaUrl = core.mediaUrl
+                    if (core.hasMedia && mediaUrl != null) {
+                        when (core.mediaKind) {
+                            "image" -> parts += UIMessagePart.Image(mediaUrl)
+                            "video" -> parts += UIMessagePart.Video(mediaUrl)
+                            "audio" -> parts += UIMessagePart.Audio(mediaUrl)
+                            "document" -> parts += UIMessagePart.Document(
+                                url = mediaUrl,
+                                fileName = core.mediaFileName.orEmpty(),
+                                mime = core.mediaMime ?: "text/*",
+                            )
+                        }
+                    } else if (core.text.isNotBlank()) {
+                        parts += UIMessagePart.Text(core.text)
+                    }
                 }
 
                 AcpContentType.REASONING -> {
@@ -128,6 +154,10 @@ object AcpAdapter {
 
                 AcpContentType.TOOL_RESULT -> {
                     val callId = core.toolCallId ?: core.id
+                    val resultParts = buildList {
+                        if (core.text.isNotBlank()) add(UIMessagePart.Text(core.text))
+                        core.mediaUrls.forEach { add(UIMessagePart.Image(it)) }
+                    }
                     val index = toolParts[callId]
                     if (index == null) {
                         toolParts[callId] = parts.size
@@ -135,12 +165,12 @@ object AcpAdapter {
                             toolCallId = callId,
                             toolName = core.toolName ?: "tool",
                             input = "",
-                            output = if (core.text.isBlank()) emptyList() else listOf(UIMessagePart.Text(core.text)),
+                            output = resultParts,
                         )
                     } else {
                         val tool = parts[index] as UIMessagePart.Tool
                         parts[index] = tool.copy(
-                            output = tool.output + UIMessagePart.Text(core.text),
+                            output = tool.output + resultParts,
                         )
                     }
                 }
@@ -161,6 +191,26 @@ object AcpAdapter {
             parts = parts,
         )
     }
+
+    private fun mediaCore(
+        messageId: Uuid,
+        index: Int,
+        role: AcpRole,
+        kind: String,
+        url: String,
+        fileName: String? = null,
+        mime: String? = null,
+    ): AcpCoreMessage = AcpCoreMessage(
+        id = "$messageId#m$index",
+        role = role,
+        contentType = AcpContentType.TEXT,
+        text = "",
+        hasMedia = true,
+        mediaKind = kind,
+        mediaUrl = url,
+        mediaFileName = fileName,
+        mediaMime = mime,
+    )
 
     private fun outputText(part: UIMessagePart): String = when (part) {
         is UIMessagePart.Text -> part.text
