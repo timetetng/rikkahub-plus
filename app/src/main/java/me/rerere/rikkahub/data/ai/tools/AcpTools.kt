@@ -119,19 +119,14 @@ fun createAcpTools(
                 append("compressed=").append(result.blocksCreated)
                 if (result.errors.isNotEmpty()) append(" errors=").append(result.errors.joinToString("; "))
                 if (result.warnings.isNotEmpty()) append(" warnings=").append(result.warnings.joinToString("; "))
-                // 给模型一个直观的 before → after；有真实 usage 时按比例换算到真实口径
+                // 只用 ACP 自己的估算，不再拿上一轮旧 usage 比例换算（旧 usage 是压前的，会放大 after）。
+                // 权威读数由 acp_status 提供；compress 结束后应调用一次 acp_status。
                 val estBefore = result.beforeTokens
                 val estAfter = result.afterTokens
-                val realBefore = messages.contextTokensFromUsage()
-                val before = realBefore ?: estBefore
-                val after = if (realBefore != null && estBefore > 0) {
-                    (realBefore.toLong() * estAfter / estBefore).toInt()
-                } else {
-                    estAfter
-                }
                 fun k(tokens: Int): String =
                     if (tokens >= 1_000) String.format("%.1fk", tokens / 1000.0) else tokens.toString()
-                append("\ncontext ≈").append(k(before)).append(" → ").append(k(after))
+                append("\ncontext ≈").append(k(estBefore)).append(" → ").append(k(estAfter))
+                    .append(" (ACP estimate; call acp_status for the authoritative reading)")
             }
             listOf(UIMessagePart.Text(text))
         },
