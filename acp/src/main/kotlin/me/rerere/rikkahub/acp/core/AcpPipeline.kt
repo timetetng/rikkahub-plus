@@ -199,6 +199,7 @@ class AcpPipeline(
         val warnings = mutableListOf<String>()
         var created = 0
         val beforeTokens = AcpTokenizer.estimateTokens(prune(messages, stateInput))
+        val acceptedRanges = mutableListOf<IntRange>()
 
         for (spec in ranges) {
             val start = state.messageRefs.byRef[spec.startRef]
@@ -213,6 +214,11 @@ class AcpPipeline(
                 errors += "invalid range ${spec.startRef}..${spec.endRef}"
                 continue
             }
+            if (acceptedRanges.any { startIndex <= it.last && endIndex >= it.first }) {
+                warnings += "skipped range ${spec.startRef}..${spec.endRef} — overlaps an earlier range in the batch"
+                continue
+            }
+            acceptedRanges += startIndex..endIndex
             val rangeMessages = messages.subList(startIndex, endIndex + 1)
             // 对齐 pi：越过保护区的部分不是整段拒绝，而是把保护区/媒体消息排除后继续压剩余部分；
             // 只有整个区间都不可压时才报错。
@@ -229,7 +235,23 @@ class AcpPipeline(
                 errors += "range ${spec.startRef}..${spec.endRef} is entirely within the protected zone"
                 continue
             }
-            val rangeIdList = compressible.map { it.id }
+            // 对齐 pi：区间边界不能把 tool-call 和 tool-result 拆开，拆开的那条回撤。
+            val compressibleIdSet = compressible.map { it.id }.toSet()
+            val withdrawnIds = compressible.filter { m ->
+                val cid = m.toolCallId ?: return@filter false
+                if (!m.isToolMessage) return@filter false
+                val partner = messages.firstOrNull { it.id != m.id && it.isToolMessage && it.toolCallId == cid }
+                partner == null || partner.id !in compressibleIdSet
+            }.map { it.id }.toSet()
+            if (withdrawnIds.isNotEmpty()) {
+                warnings += "withdrew ${withdrawnIds.size} message(s) to keep tool pairs intact"
+            }
+            val kept = compressible.filter { it.id !in withdrawnIds }
+            if (kept.isEmpty()) {
+                errors += "range ${spec.startRef}..${spec.endRef} has no compressible messages after pair-integrity check"
+                continue
+            }
+            val rangeIdList = kept.map { it.id }
             val rangeIds = rangeIdList.toSet()
             // 对齐 pi：区间覆盖已有 block 时不报错，而是把旧 block 吸收成更高一层的块。
             // 这样"一次 compress 覆盖全部旧上下文"是可行的。
@@ -243,7 +265,7 @@ class AcpPipeline(
             val absorbed = overlapped.flatMap { it.effectiveMessageIds }.toSet()
             val effectiveIds = (rangeIds + absorbed).filter { it !in coveredOutside }.toSet()
             val directIds = rangeIdList.filter { it !in coveredOutside }
-            val tier = (overlapped.maxOfOrNull { it.tier } ?: 0) + 1
+            val tier = if (overlapped.isEmpty()) 1 else minOf(3, (overlapped.maxOfOrNull { it.tier } ?: 0) + 1)
 
             val (runId, withRun) = state.allocateRunId()
             state = withRun
@@ -264,6 +286,7 @@ class AcpPipeline(
                 summary = spec.summary,
                 directMessageIds = directIds,
                 effectiveMessageIds = effectiveIds.toList(),
+                directBlockIds = overlapped.map { it.blockId },
                 compressedTokens = AcpTokenizer.estimateTokens(messages.filter { it.id in effectiveIds }),
                 createdAt = now(),
                 active = true,
@@ -286,10 +309,11 @@ class AcpPipeline(
         val finalState = if (created > 0) {
             state.copy(
                 nudge = state.nudge.copy(
-                    lastPerMessageNudgeTokens = afterTokens,
+                    lastPerMessageNudgeTokens = 0,
                     lastNudgeShownTokens = 0,
-                    baselineTokens = afterTokens,
+                    lastShownByTier = emptyMap(),
                 ),
+                terminalStreak = 0,
             )
         } else {
             state
@@ -571,11 +595,41 @@ class AcpPipeline(
         messages: List<AcpCoreMessage>,
         state: AcpState,
     ): List<AcpCoreMessage> {
-        // 只要已经有压缩块，compress 的调用/结果就全部从后续请求里隐藏：
-        // 它的 summary 已经作为 block 注入，原始 JSON（可能很大）留在历史里只会让上下文不降反升。
-        // 失败调用也一并隐藏；它只对当前回合有意义，且避免压缩后把整段调用重新塞回上下文。
-        if (state.activeBlocks().isEmpty()) return messages
-        return messages.filter { it.toolName != "compress" }
+        // 对齐 pi 0.0.98：保留 active block 对应的 compress 调用 + 最近 KEEP_LAST_ORPHANED 个
+        // 未产生 block 的调用；隐藏已失活 block 的调用及其结果。
+        val allBlockCallIds = state.blocks.mapNotNull { it.compressCallId }.toSet()
+        val activeCallIds = state.activeBlocks().mapNotNull { it.compressCallId }.toSet()
+        val orphanedRecent = messages.asReversed()
+            .filter {
+                it.toolName == "compress" &&
+                    it.contentType == AcpContentType.TOOL_CALL &&
+                    it.toolCallId != null &&
+                    it.toolCallId !in allBlockCallIds
+            }
+            .take(KEEP_LAST_ORPHANED)
+            .mapNotNull { it.toolCallId }
+            .toSet()
+        val keep = activeCallIds + orphanedRecent
+        val hiddenCallIds = mutableSetOf<String>()
+
+        val result = mutableListOf<AcpCoreMessage>()
+        for (message in messages) {
+            if (message.toolName == "compress" && message.contentType == AcpContentType.TOOL_CALL) {
+                val id = message.toolCallId
+                if (id == null || id !in keep) {
+                    if (id != null) hiddenCallIds += id
+                    continue
+                }
+            }
+            if (message.contentType == AcpContentType.TOOL_RESULT &&
+                message.toolCallId != null &&
+                message.toolCallId in hiddenCallIds
+            ) {
+                continue
+            }
+            result += message
+        }
+        return result
     }
 
     /** 估算"下一次请求实际会看到"的 token：prune 之后还要隐藏 compress 调用。 */

@@ -5,6 +5,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.contextTokensFromUsage
 import me.rerere.rikkahub.acp.core.AcpConfig
+import me.rerere.rikkahub.acp.core.AcpContentType
 import me.rerere.rikkahub.acp.core.AcpPipeline
 import me.rerere.rikkahub.acp.core.AcpRuleRecord
 import me.rerere.rikkahub.acp.core.AcpState
@@ -64,7 +65,14 @@ class AcpRuntime(
     ): AcpPipeline.ApplyResult {
         val state = store.load(conversationId)
         val cores = AcpAdapter.toCores(messages)
-        val result = pipeline.applyCompression(cores, state, config, ranges)
+        // 对齐 pi：block 记录创建它的 compress toolCallId，hide-compress-calls 才能保留 active 块的调用
+        val currentCallId = cores.asReversed().firstOrNull {
+            it.toolName == "compress" && it.contentType == AcpContentType.TOOL_CALL && it.toolCallId != null
+        }?.toolCallId
+        val boundRanges = ranges.map { spec ->
+            if (spec.compressCallId == null) spec.copy(compressCallId = currentCallId) else spec
+        }
+        val result = pipeline.applyCompression(cores, state, config, boundRanges)
         store.save(conversationId, result.state)
         return result
     }
