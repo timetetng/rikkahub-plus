@@ -281,13 +281,26 @@ class AcpPipeline(
             created++
         }
 
+        val afterTokens = AcpTokenizer.estimateTokens(prune(messages, state))
+        // pi 的 §5.7：压缩成功后重置 nudge 增长基线，否则下一轮还会立刻催同一批区间。
+        val finalState = if (created > 0) {
+            state.copy(
+                nudge = state.nudge.copy(
+                    lastPerMessageNudgeTokens = afterTokens,
+                    lastNudgeShownTokens = 0,
+                    baselineTokens = afterTokens,
+                ),
+            )
+        } else {
+            state
+        }
         return ApplyResult(
-            state = state,
+            state = finalState,
             blocksCreated = created,
             errors = errors,
             warnings = warnings,
             beforeTokens = beforeTokens,
-            afterTokens = AcpTokenizer.estimateTokens(prune(messages, state)),
+            afterTokens = afterTokens,
         )
     }
 
