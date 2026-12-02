@@ -274,7 +274,15 @@
   <string name="setting_model_page_context_window_desc">token 数，默认 200000</string>
   <string name="setting_model_page_auto_compress">自动压缩</string>
   <string name="setting_model_page_auto_compress_desc">到阈值时摘要旧消息（原文保留，可解压）</string>
-  <string name="dialog_ok">好</string>
+
+  <string name="setting_model_page_compress_trigger">压缩触发线 %</string>
+  <string name="setting_model_page_compress_trigger_desc">上下文占用到这个百分比开始提醒压缩</string>
+  <string name="setting_model_page_compress_target">压缩目标线 %</string>
+  <string name="setting_model_page_compress_target_desc">只推荐足够的旧区间，压到这个百分比以下</string>
+  <string name="setting_model_page_keep_messages">保留最近消息数</string>
+  <string name="setting_model_page_keep_messages_desc">最近几条消息始终不压</string>
+  <string name="setting_model_page_keep_tokens">保留最近 token 数</string>
+  <string name="setting_model_page_keep_tokens_desc">最近多少 token 始终不压</string>  <string name="dialog_ok">好</string>
   <string name="chat_page_compress_keep_recent">保留最近的消息</string>
   <string name="chat_page_compress_not_enough_messages">消息数量不足，无法压缩。请减少保留的消息数量或添加更多消息。</string>
   <string name="chat_page_compress_target_tokens">目标Token大小</string>

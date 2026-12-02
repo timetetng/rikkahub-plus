@@ -93,6 +93,7 @@ import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.compression.toAcpConfig
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -401,11 +402,7 @@ private fun ChatPageContent(
     var estimatedTokens by remember { mutableIntStateOf(0) }
     LaunchedEffect(conversation.id, conversation.currentMessages, setting.contextWindowTokens) {
         estimatedTokens = withContext(Dispatchers.Default) {
-            val acpConfig = AcpConfig(
-                modelContextLimit = setting.contextWindowTokens,
-                preserveRecentMessages = setting.compressKeepRecentMessages,
-                preserveRecentTokens = setting.compressKeepRecentTokens,
-            )
+            val acpConfig = setting.toAcpConfig()
             acpRuntime.estimateContextTokens(conversation.id, conversation.currentMessages, acpConfig)
         }
     }

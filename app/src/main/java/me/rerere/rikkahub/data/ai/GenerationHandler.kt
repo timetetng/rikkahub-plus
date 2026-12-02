@@ -43,6 +43,7 @@ import me.rerere.rikkahub.data.ai.transformers.findSafeInsertIndex
 import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
 import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
+import me.rerere.rikkahub.data.compression.toAcpConfig
 import me.rerere.rikkahub.data.ai.tools.ToolOutputBudget
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
 import me.rerere.rikkahub.data.datastore.Settings
@@ -566,11 +567,7 @@ class GenerationHandler(
         contextNudge: String? = null,
     ) {
         // ACP 管线：refs → prune → hide calls → nudge → emergency → render
-        val acpConfig = AcpConfig(
-            modelContextLimit = settings.contextWindowTokens,
-            preserveRecentMessages = settings.compressKeepRecentMessages,
-            preserveRecentTokens = settings.compressKeepRecentTokens,
-        )
+        val acpConfig = settings.toAcpConfig()
         val acpResult = conversationId?.let { acpRuntime.process(it, messages, acpConfig) }
         val safeChat = acpResult?.messages ?: messages
         val effectiveNudge = AcpRuntime.nudgeText(acpResult?.nudge, acpResult?.terminalEscape) ?: contextNudge

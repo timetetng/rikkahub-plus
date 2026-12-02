@@ -273,7 +273,15 @@
   <string name="setting_model_page_context_window_desc">Tokens; default 200000</string>
   <string name="setting_model_page_auto_compress">Auto compress</string>
   <string name="setting_model_page_auto_compress_desc">At the threshold, summarize older messages (originals are kept)</string>
-  <string name="dialog_ok">OK</string>
+
+  <string name="setting_model_page_compress_trigger">Compress trigger %</string>
+  <string name="setting_model_page_compress_trigger_desc">Start nudging when context usage reaches this percent</string>
+  <string name="setting_model_page_compress_target">Compress target %</string>
+  <string name="setting_model_page_compress_target_desc">Recommend only enough ranges to get below this percent</string>
+  <string name="setting_model_page_keep_messages">Keep recent messages</string>
+  <string name="setting_model_page_keep_messages_desc">Always keep this many latest messages</string>
+  <string name="setting_model_page_keep_tokens">Keep recent tokens</string>
+  <string name="setting_model_page_keep_tokens_desc">Always keep this many latest tokens</string>  <string name="dialog_ok">OK</string>
   <string name="chat_page_compress_keep_recent">Keep recent messages</string>
   <string name="chat_page_compress_not_enough_messages">Not enough messages to compress. Reduce the number of messages to keep or add more messages.</string>
   <string name="chat_page_compress_target_tokens">Target Token Size</string>

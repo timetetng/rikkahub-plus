@@ -208,6 +208,66 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                         )
                     },
                 )
+                item(
+                    headlineContent = { Text(stringResource(R.string.setting_model_page_compress_trigger)) },
+                    supportingContent = { Text(stringResource(R.string.setting_model_page_compress_trigger_desc)) },
+                    trailingContent = {
+                        OutlinedNumberInput(
+                            value = settings.compressThresholdPercent,
+                            onValueChange = {
+                                vm.updateSettings(
+                                    settings.copy(compressThresholdPercent = it.coerceIn(10, 100))
+                                )
+                            },
+                            modifier = Modifier.size(width = 120.dp, height = 56.dp),
+                        )
+                    },
+                )
+                item(
+                    headlineContent = { Text(stringResource(R.string.setting_model_page_compress_target)) },
+                    supportingContent = { Text(stringResource(R.string.setting_model_page_compress_target_desc)) },
+                    trailingContent = {
+                        OutlinedNumberInput(
+                            value = settings.compressTargetPercent,
+                            onValueChange = {
+                                vm.updateSettings(
+                                    settings.copy(compressTargetPercent = it.coerceIn(5, 95))
+                                )
+                            },
+                            modifier = Modifier.size(width = 120.dp, height = 56.dp),
+                        )
+                    },
+                )
+                item(
+                    headlineContent = { Text(stringResource(R.string.setting_model_page_keep_messages)) },
+                    supportingContent = { Text(stringResource(R.string.setting_model_page_keep_messages_desc)) },
+                    trailingContent = {
+                        OutlinedNumberInput(
+                            value = settings.compressKeepRecentMessages,
+                            onValueChange = {
+                                vm.updateSettings(
+                                    settings.copy(compressKeepRecentMessages = it.coerceIn(0, 500))
+                                )
+                            },
+                            modifier = Modifier.size(width = 120.dp, height = 56.dp),
+                        )
+                    },
+                )
+                item(
+                    headlineContent = { Text(stringResource(R.string.setting_model_page_keep_tokens)) },
+                    supportingContent = { Text(stringResource(R.string.setting_model_page_keep_tokens_desc)) },
+                    trailingContent = {
+                        OutlinedNumberInput(
+                            value = settings.compressKeepRecentTokens,
+                            onValueChange = {
+                                vm.updateSettings(
+                                    settings.copy(compressKeepRecentTokens = it.coerceIn(0, 200_000))
+                                )
+                            },
+                            modifier = Modifier.size(width = 120.dp, height = 56.dp),
+                        )
+                    },
+                )
             }
         }
     }

@@ -16,6 +16,7 @@ import me.rerere.rikkahub.acp.core.AcpConfig
 import me.rerere.rikkahub.acp.core.AcpPipeline
 import me.rerere.rikkahub.data.compression.AcpRuntime
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.compression.toAcpConfig
 import me.rerere.rikkahub.data.ai.contextTokensFromUsage
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -32,11 +33,7 @@ fun createAcpTools(
         conversationRepo.getConversationById(conversationId)
             ?: error("conversation not found: $conversationId")
 
-    fun config(): AcpConfig = AcpConfig(
-        modelContextLimit = settings.contextWindowTokens,
-        preserveRecentMessages = settings.compressKeepRecentMessages,
-        preserveRecentTokens = settings.compressKeepRecentTokens,
-    )
+    fun config(): AcpConfig = settings.toAcpConfig()
 
     fun ensureRefs(messages: List<UIMessage>): AcpRuntime.ProcessResult =
         acpRuntime.process(conversationId, messages, config())

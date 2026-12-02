@@ -131,7 +131,7 @@ class AcpPipeline(
         view = hideConsumedCompressCalls(view, state)
 
         // 5-9. recommend / nudge / emergency truncate
-        val recommendation = recommend(view, state, input.config)
+        val recommendation = recommend(view, state, input.config, input.tokenCount)
         val nudge = decideNudge(
             messages = view,
             state = state,
@@ -753,6 +753,7 @@ class AcpPipeline(
         messages: List<AcpCoreMessage>,
         state: AcpState,
         config: AcpConfig,
+        tokenCount: Int = 0,
     ): Recommendation {
         val protected = protectedRefs(messages, state, config)
         val compressible = mutableListOf<Range>()
@@ -842,7 +843,23 @@ class AcpPipeline(
             )
         }
 
-        val recommended = mergeRangesToThreshold(compressible, config.compress.minCompressRange)
+        val merged = mergeRangesToThreshold(compressible, config.compress.minCompressRange)
+        // 目标线：只推荐足够的旧区间，让剩余上下文落到 minContextLimitPct 附近；
+        // 旧区间从最老的开始取，取够就停，避免一次压得比目标还狠。
+        val targetTokens = (config.modelContextLimit * config.nudge.minContextLimitPct).toInt()
+        val recommended = if (tokenCount > 0 && targetTokens > 0 && tokenCount > targetTokens && merged.isNotEmpty()) {
+            val need = tokenCount - targetTokens
+            var acc = 0
+            val picked = mutableListOf<Range>()
+            for (r in merged) {
+                if (acc >= need) break
+                picked += r
+                acc += r.tokens
+            }
+            picked.ifEmpty { merged }
+        } else {
+            merged
+        }
         return Recommendation(
             compressible = compressible.filter { it.tokens > 0 },
             protected = protectedRanges,
