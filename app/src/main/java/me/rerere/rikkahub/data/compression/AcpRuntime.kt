@@ -113,8 +113,10 @@ class AcpRuntime(
     fun rules(conversationId: Uuid): List<AcpRuleRecord> = store.load(conversationId).rules
 
     fun status(conversationId: Uuid, messages: List<UIMessage>, config: AcpConfig): String {
-        val state = store.load(conversationId)
+        val initial = store.load(conversationId)
         val cores = AcpAdapter.toCores(messages)
+        val state = pipeline.reconcileLiveIds(initial, cores.map { it.id }.toSet())
+        if (state !== initial) store.save(conversationId, state)
         val estimated = pipeline.estimateVisibleTokens(cores, state)
         val used = messages.contextTokensFromUsage() ?: estimated
         val blocks = state.activeBlocks()

@@ -108,7 +108,9 @@ class AcpPipeline(
     )
 
     fun processTurn(input: ProcessTurnInput): ProcessTurnResult {
-        var state = input.state
+        // 对齐 pi 的 reconcile-live-ids：会话被 native compaction/重建后消息 id 会变，
+        // 旧 block 引用的 id 不再存在；不过滤就会永远 active、越积越多。
+        var state = reconcileLiveIds(input.state, input.messages.map { it.id }.toSet())
 
         // 1. assign refs
         val assign = AcpRefs.assign(
@@ -352,6 +354,22 @@ class AcpPipeline(
 
         return stateInput.copy(blocks = blocks, tokenSnapshot = snapshot)
             .advanceSurvival(promotionThreshold)
+    }
+
+    /** 只保留仍然对应当前消息的 block；引用全部失效的 block 直接丢弃。 */
+    fun reconcileLiveIds(state: AcpState, liveIds: Set<String>): AcpState {
+        var changed = false
+        val blocks = state.blocks.mapNotNull { block ->
+            val effective = block.effectiveMessageIds.filter { it in liveIds }
+            if (effective.isEmpty()) {
+                changed = true
+                return@mapNotNull null
+            }
+            if (effective.size != block.effectiveMessageIds.size) changed = true
+            val direct = block.directMessageIds.filter { it in liveIds }
+            block.copy(effectiveMessageIds = effective, directMessageIds = direct)
+        }
+        return if (changed) state.copy(blocks = blocks) else state
     }
 
     fun prune(messages: List<AcpCoreMessage>, state: AcpState): List<AcpCoreMessage> {
