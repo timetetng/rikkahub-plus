@@ -35,6 +35,8 @@ class AcpPipeline(
         val activeBlockSpans: List<BlockSpan> = emptyList(),
         val tierTargetBlocks: List<AcpBlock> = emptyList(),
         val contextUsage: Double = 0.0,
+        val contextTokens: Int = 0,
+        val contextLimit: Int = 0,
         val tier: Int? = null,
         val breakdown: NudgeBreakdown = NudgeBreakdown(),
         val contextBreakdown: ContextBreakdown = ContextBreakdown(),
@@ -987,34 +989,9 @@ class AcpPipeline(
                 else -> "$label: usage ${Math.round(usage * 100)}% but max pending $maxPending < min benefit $minPressureBenefit tokens (T1 effective $pendingT1, T2 $pendingT2, T3 $pendingT3) — suppressed: rewriting below the benefit floor reclaims almost nothing while usage stays high; truncate.threshold remains the safety valve"
             }
         } else {
-            val readyT1 = pendingT1 >= nudgeGrowthTokens
-            val t2Ready = config.tiers.enabled && (
-                t1Blocks.size >= config.tiers.tier2Trigger ||
-                    (pendingT2 >= Math.round(nudgeGrowthTokens * config.nudge.tier2GrowthMultiplier).toInt() && pendingT2 > pendingT1)
-                )
-            val t3Ready = config.tiers.enabled && (
-                t2Blocks.size >= config.tiers.tier3Trigger ||
-                    (pendingT3 >= Math.round(nudgeGrowthTokens * config.nudge.tier2GrowthMultiplier).toInt() && pendingT3 > pendingT2 && pendingT3 > pendingT1)
-                )
-            val growthReady = growthSinceReference >= growthFloor
-            if (growthReady && readyT1) {
-                tier = 1
-                reason = "T1 effective $pendingT1 >= $nudgeGrowthTokens, growth $growthSinceReference, usage ${Math.round(usage * 100)}%"
-            } else if (growthReady && t2Ready) {
-                tier = 2
-                reason = "T2 distill ready: ${t1Blocks.size} tier-1 blocks ($pendingT2 tokens), usage ${Math.round(usage * 100)}%"
-            } else if (growthReady && t3Ready) {
-                tier = 3
-                reason = "T3 condense ready: ${t2Blocks.size} tier-2 blocks ($pendingT3 tokens), usage ${Math.round(usage * 100)}%"
-            } else {
-                val pendingShort = maxPending < nudgeGrowthTokens
-                val growthShort = growthSinceReference < growthFloor
-                val parts = mutableListOf<String>()
-                if (pendingShort) parts += "max compressible $maxPending < threshold $nudgeGrowthTokens"
-                if (growthShort) parts += "growth $growthSinceReference < floor $growthFloor"
-                if (parts.isEmpty()) parts += "max compressible $maxPending, growth $growthSinceReference"
-                reason = parts.joinToString("; ")
-            }
+            // 低于触发线：不注入。增长幅度再大也等到用户设的触发线。
+            tier = null
+            reason = "usage ${Math.round(usage * 100)}% below trigger ${Math.round(config.nudge.maxContextLimitPct * 100)}%"
         }
 
         val cooldown = config.nudge.frequency > 0 && !emergencyOverride &&
@@ -1037,6 +1014,8 @@ class AcpPipeline(
                 else -> emptyList()
             },
             contextUsage = usage,
+            contextTokens = tokenCount,
+            contextLimit = config.modelContextLimit,
             tier = tier,
             breakdown = NudgeBreakdown(
                 usage = usage,

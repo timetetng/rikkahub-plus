@@ -168,6 +168,9 @@ class AcpRuntime(
             return buildString {
                 append("[ACP context] usage=")
                 append((nudge.contextUsage * 100).toInt()).append("%")
+                if (nudge.contextLimit > 0) {
+                    append(" (").append(nudge.contextTokens).append("/").append(nudge.contextLimit).append(")")
+                }
                 if (nudge.tier != null) append(" tier=").append(nudge.tier)
                 append('\n')
                 if (nudge.compressibleRanges.isNotEmpty()) {
