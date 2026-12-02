@@ -44,6 +44,7 @@ data class AcpTierConfig(
 
 @Serializable
 data class AcpNudgeConfig(
+    val enabled: Boolean = true,
     val maxContextLimitPct: Double = 0.75,
     val minContextLimitPct: Double = 0.45,
     val frequency: Int = 5,

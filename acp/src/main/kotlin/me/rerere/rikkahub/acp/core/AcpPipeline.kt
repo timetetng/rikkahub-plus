@@ -917,6 +917,9 @@ class AcpPipeline(
         recommendation: Recommendation,
         tokenCount: Int,
     ): Nudge {
+        if (!config.nudge.enabled) {
+            return Nudge(contextUsage = tokenCount.toDouble() / config.modelContextLimit.coerceAtLeast(1))
+        }
         val limit = config.modelContextLimit.coerceAtLeast(1)
         val usage = tokenCount.toDouble() / limit
         val nudgeGrowthTokens = minOf(

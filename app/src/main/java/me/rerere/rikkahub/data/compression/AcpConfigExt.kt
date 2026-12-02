@@ -13,6 +13,7 @@ fun Settings.toAcpConfig(): AcpConfig = AcpConfig(
     preserveRecentMessages = compressKeepRecentMessages,
     preserveRecentTokens = compressKeepRecentTokens,
     nudge = AcpNudgeConfig(
+        enabled = contextCompressionEnabled,
         maxContextLimitPct = (compressThresholdPercent / 100.0).coerceIn(0.1, 1.5),
         minContextLimitPct = (compressTargetPercent / 100.0).coerceIn(0.05, 1.0),
     ),
