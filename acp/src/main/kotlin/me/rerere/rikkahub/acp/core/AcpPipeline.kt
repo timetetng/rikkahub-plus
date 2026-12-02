@@ -376,6 +376,10 @@ class AcpPipeline(
         val keep = mutableMapOf<String, AcpBlock>()
         val result = mutableListOf<AcpBlock>()
         for (block in live) {
+            if (!block.active) {
+                result += block
+                continue
+            }
             val key = if (block.startRef != null && block.endRef != null) {
                 "${block.startRef}..${block.endRef}"
             } else {
