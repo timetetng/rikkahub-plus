@@ -257,8 +257,10 @@ class AcpPipeline(
             val rangeIds = rangeIdList.toSet()
             // 对齐 pi：区间覆盖已有 block 时不报错，而是把旧 block 吸收成更高一层的块。
             // 这样"一次 compress 覆盖全部旧上下文"是可行的。
+            // 同一个区间可能因为会话重建/ref 重排换了 message id；除了 id 相交，也按 startRef/endRef 认。
             val overlapped = state.activeBlocks().filter { block ->
-                block.effectiveMessageIds.any { it in rangeIds }
+                block.effectiveMessageIds.any { it in rangeIds } ||
+                    (block.startRef == spec.startRef && block.endRef == spec.endRef)
             }
             val coveredOutside = state.activeBlocks()
                 .filterNot { it in overlapped }
@@ -359,7 +361,7 @@ class AcpPipeline(
     /** 只保留仍然对应当前消息的 block；引用全部失效的 block 直接丢弃。 */
     fun reconcileLiveIds(state: AcpState, liveIds: Set<String>): AcpState {
         var changed = false
-        val blocks = state.blocks.mapNotNull { block ->
+        val live = state.blocks.mapNotNull { block ->
             val effective = block.effectiveMessageIds.filter { it in liveIds }
             if (effective.isEmpty()) {
                 changed = true
@@ -369,7 +371,32 @@ class AcpPipeline(
             val direct = block.directMessageIds.filter { it in liveIds }
             block.copy(effectiveMessageIds = effective, directMessageIds = direct)
         }
-        return if (changed) state.copy(blocks = blocks) else state
+        // 同一 (startRef,endRef) 重复压过多次（ref 重排后 id 对不上会生成平行块）：
+        // 只保留 tier/时间最高的一个，其余置为 inactive。
+        val keep = mutableMapOf<String, AcpBlock>()
+        val result = mutableListOf<AcpBlock>()
+        for (block in live) {
+            val key = if (block.startRef != null && block.endRef != null) {
+                "${block.startRef}..${block.endRef}"
+            } else {
+                "id:${block.blockId}"
+            }
+            val prev = keep[key]
+            if (prev == null) {
+                keep[key] = block
+                result += block
+            } else if (block.tier > prev.tier || (block.tier == prev.tier && block.createdAt >= prev.createdAt)) {
+                result.remove(prev)
+                result += prev.copy(active = false)
+                keep[key] = block
+                result += block
+                changed = true
+            } else {
+                result += block.copy(active = false)
+                changed = true
+            }
+        }
+        return if (changed) state.copy(blocks = result) else state
     }
 
     fun prune(messages: List<AcpCoreMessage>, state: AcpState): List<AcpCoreMessage> {
