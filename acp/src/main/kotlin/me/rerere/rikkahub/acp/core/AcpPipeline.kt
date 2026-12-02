@@ -229,7 +229,8 @@ class AcpPipeline(
                 errors += "range ${spec.startRef}..${spec.endRef} is entirely within the protected zone"
                 continue
             }
-            val rangeIds = compressible.map { it.id }.toSet()
+            val rangeIdList = compressible.map { it.id }
+            val rangeIds = rangeIdList.toSet()
             // 对齐 pi：区间覆盖已有 block 时不报错，而是把旧 block 吸收成更高一层的块。
             // 这样"一次 compress 覆盖全部旧上下文"是可行的。
             val overlapped = state.activeBlocks().filter { block ->
@@ -241,7 +242,7 @@ class AcpPipeline(
                 .toSet()
             val absorbed = overlapped.flatMap { it.effectiveMessageIds }.toSet()
             val effectiveIds = (rangeIds + absorbed).filter { it !in coveredOutside }.toSet()
-            val directIds = rangeIds.filter { it !in coveredOutside }
+            val directIds = rangeIdList.filter { it !in coveredOutside }
             val tier = (overlapped.maxOfOrNull { it.tier } ?: 0) + 1
 
             val (runId, withRun) = state.allocateRunId()
