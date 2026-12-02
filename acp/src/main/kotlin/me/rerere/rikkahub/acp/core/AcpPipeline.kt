@@ -263,7 +263,7 @@ class AcpPipeline(
                 topic = spec.topic,
                 summary = spec.summary,
                 directMessageIds = directIds,
-                effectiveMessageIds = effectiveIds,
+                effectiveMessageIds = effectiveIds.toList(),
                 compressedTokens = AcpTokenizer.estimateTokens(messages.filter { it.id in effectiveIds }),
                 createdAt = now(),
                 active = true,
