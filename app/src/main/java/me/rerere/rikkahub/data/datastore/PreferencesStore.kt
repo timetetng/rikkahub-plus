@@ -112,6 +112,7 @@ class SettingsStore(
         val COMPRESS_TARGET_PERCENT = intPreferencesKey("compress_target_percent")
         val COMPRESS_KEEP_RECENT_MESSAGES = intPreferencesKey("compress_keep_recent_messages")
         val COMPRESS_KEEP_RECENT_TOKENS = intPreferencesKey("compress_keep_recent_tokens")
+        val ACP_NUDGE_FREQUENCY = intPreferencesKey("acp_nudge_frequency")
         val SHOW_CONTEXT_METER = booleanPreferencesKey("show_context_meter")
         val EXPOSE_COMPRESSION_TOOLS = booleanPreferencesKey("expose_compression_tools")
 
@@ -237,6 +238,7 @@ class SettingsStore(
                 compressTargetPercent = preferences[COMPRESS_TARGET_PERCENT] ?: 50,
                 compressKeepRecentMessages = preferences[COMPRESS_KEEP_RECENT_MESSAGES] ?: 20,
                 compressKeepRecentTokens = preferences[COMPRESS_KEEP_RECENT_TOKENS] ?: 20_000,
+                acpNudgeFrequency = preferences[ACP_NUDGE_FREQUENCY] ?: 5,
                 showContextMeter = preferences[SHOW_CONTEXT_METER] != false,
                 exposeCompressionTools = preferences[EXPOSE_COMPRESSION_TOOLS] != false,
                 assistantId = preferences[SELECT_ASSISTANT]?.let { Uuid.parse(it) }
@@ -471,6 +473,7 @@ class SettingsStore(
             preferences[COMPRESS_TARGET_PERCENT] = settings.compressTargetPercent
             preferences[COMPRESS_KEEP_RECENT_MESSAGES] = settings.compressKeepRecentMessages
             preferences[COMPRESS_KEEP_RECENT_TOKENS] = settings.compressKeepRecentTokens
+            preferences[ACP_NUDGE_FREQUENCY] = settings.acpNudgeFrequency
             preferences[SHOW_CONTEXT_METER] = settings.showContextMeter
             preferences[EXPOSE_COMPRESSION_TOOLS] = settings.exposeCompressionTools
 
@@ -658,6 +661,8 @@ data class Settings(
     val compressTargetPercent: Int = 50,
     val compressKeepRecentMessages: Int = 20,
     val compressKeepRecentTokens: Int = 20_000,
+    /** nudge 最短间隔（轮）；0=不限制。 */
+    val acpNudgeFrequency: Int = 5,
     val showContextMeter: Boolean = true,
     val exposeCompressionTools: Boolean = true,
     // 选中文字 → 「解释」的提示词（设置 → 模型 → 提示词 里可改）

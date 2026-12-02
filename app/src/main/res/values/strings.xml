@@ -281,7 +281,11 @@
   <string name="setting_model_page_keep_messages">Keep recent messages</string>
   <string name="setting_model_page_keep_messages_desc">Always keep this many latest messages</string>
   <string name="setting_model_page_keep_tokens">Keep recent tokens</string>
-  <string name="setting_model_page_keep_tokens_desc">Always keep this many latest tokens</string>  <string name="dialog_ok">OK</string>
+  <string name="setting_model_page_keep_tokens_desc">Always keep this many latest tokens</string>
+  <string name="dialog_ok">OK</string>
+
+  <string name="setting_model_page_nudge_frequency">Nudge cooldown (turns)</string>
+  <string name="setting_model_page_nudge_frequency_desc">Do not inject another compression reminder within this many turns (0 = no limit)</string>
   <string name="chat_page_compress_keep_recent">Keep recent messages</string>
   <string name="chat_page_compress_not_enough_messages">Not enough messages to compress. Reduce the number of messages to keep or add more messages.</string>
   <string name="chat_page_compress_target_tokens">Target Token Size</string>

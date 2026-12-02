@@ -16,5 +16,6 @@ fun Settings.toAcpConfig(): AcpConfig = AcpConfig(
         enabled = contextCompressionEnabled,
         maxContextLimitPct = (compressThresholdPercent / 100.0).coerceIn(0.1, 1.5),
         minContextLimitPct = (compressTargetPercent / 100.0).coerceIn(0.05, 1.0),
+        frequency = acpNudgeFrequency.coerceIn(0, 100),
     ),
 )

@@ -16,6 +16,8 @@ data class AcpNudgeState(
     val anchors: Map<String, String> = emptyMap(),
     /** key 是 tier 数字字符串，value 是上次展示时的 tokenCount。 */
     val lastShownByTier: Map<String, Int> = emptyMap(),
+    /** 上次真正注入 nudge 的 turn。 */
+    val lastInjectTurn: Int = 0,
 )
 
 @Serializable
@@ -62,6 +64,8 @@ data class AcpState(
     val terminalStreak: Int = 0,
     val lastPassIds: List<String> = emptyList(),
     val hiddenOrphanRefs: List<String> = emptyList(),
+    /** 每次 processTurn +1，用于 nudge 冷却。 */
+    val turn: Int = 0,
 ) {
     fun activeBlocks(): List<AcpBlock> = blocks.filter { it.active }
 

@@ -111,6 +111,7 @@ class AcpPipeline(
         // 对齐 pi 的 reconcile-live-ids：会话被 native compaction/重建后消息 id 会变，
         // 旧 block 引用的 id 不再存在；不过滤就会永远 active、越积越多。
         var state = reconcileLiveIds(input.state, input.messages.map { it.id }.toSet())
+        state = state.copy(turn = state.turn + 1)
 
         // 1. assign refs
         val assign = AcpRefs.assign(
@@ -163,6 +164,7 @@ class AcpPipeline(
             if (nudge.shouldInject) {
                 stamped = stamped.copy(
                     lastNudgeShownTokens = input.tokenCount,
+                    lastInjectTurn = state.turn,
                     lastShownByTier = if (nudge.tier != null) {
                         stamped.lastShownByTier + (nudge.tier.toString() to input.tokenCount)
                     } else stamped.lastShownByTier,
@@ -1015,10 +1017,12 @@ class AcpPipeline(
             }
         }
 
+        val cooldown = config.nudge.frequency > 0 && !emergencyOverride &&
+            state.turn - state.nudge.lastInjectTurn < config.nudge.frequency
         val active = state.activeBlocks()
         return Nudge(
-            shouldInject = tier != null,
-            reason = reason,
+            shouldInject = tier != null && !cooldown,
+            reason = if (cooldown && tier != null) "$reason (cooldown ${state.turn - state.nudge.lastInjectTurn}/${config.nudge.frequency} turns)" else reason,
             compressibleRanges = effectiveRanges,
             protectedRanges = emptyList(),
             activeBlockSpans = active.mapNotNull { block ->

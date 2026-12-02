@@ -254,6 +254,21 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                     },
                 )
                 item(
+                    headlineContent = { Text(stringResource(R.string.setting_model_page_nudge_frequency)) },
+                    supportingContent = { Text(stringResource(R.string.setting_model_page_nudge_frequency_desc)) },
+                    trailingContent = {
+                        OutlinedNumberInput(
+                            value = settings.acpNudgeFrequency,
+                            onValueChange = {
+                                vm.updateSettings(
+                                    settings.copy(acpNudgeFrequency = it.coerceIn(0, 100))
+                                )
+                            },
+                            modifier = Modifier.size(width = 120.dp, height = 56.dp),
+                        )
+                    },
+                )
+                item(
                     headlineContent = { Text(stringResource(R.string.setting_model_page_keep_tokens)) },
                     supportingContent = { Text(stringResource(R.string.setting_model_page_keep_tokens_desc)) },
                     trailingContent = {
