@@ -162,7 +162,7 @@ class AcpRuntime(
                 append('\n')
                 if (nudge.compressibleRanges.isNotEmpty()) {
                     append("compressible ranges: ")
-                    append(nudge.compressibleRanges.take(8).joinToString(", ") { "${it.startRef}..${it.endRef}" })
+                    append(nudge.compressibleRanges.take(16).joinToString(", ") { "${it.startRef}..${it.endRef}" })
                     append('\n')
                     append("Call compress ONCE with ALL ranges in content[]; never split them across multiple calls. ")
                     append("Write detailed summaries (target 2000-4000 tokens each): timeline, decisions, facts, code paths, errors, open tasks.\n")

@@ -45,7 +45,8 @@ fun createAcpTools(
         name = "compress",
         description = """
             Replace consumed conversation ranges with detailed summaries, identified by refs from acp_status.
-            Use ONE compress call per compression event: put ALL ranges into the content array, never split them across multiple compress calls.
+            DEFAULT BEHAVIOUR: ONE compress call per compression event, with EVERY listed range in the content array.
+            If the nudge/acp_status lists N ranges, a call that contains fewer than N is a protocol error — do not split into serial calls.
             Each summary must be substantial (target 2000-4000 tokens) and preserve timeline, decisions, facts, code paths, errors, and open tasks; do NOT write a few sentences.
         """.trimIndent().replace("\n", " "),
         needsApproval = { false },
@@ -54,7 +55,7 @@ fun createAcpTools(
                 properties = buildJsonObject {
                     put("content", buildJsonObject {
                         put("type", "array")
-                        put("description", "All ranges in ONE call: {startId,endId,summary,topic?}; summary 2000-4000 tokens each")
+                        put("description", "MUST contain every listed range in this ONE call: {startId,endId,summary,topic?}; summary 2000-4000 tokens each")
                         put("items", buildJsonObject {
                             put("type", "object")
                             put("properties", buildJsonObject {
