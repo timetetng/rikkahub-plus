@@ -271,8 +271,8 @@
   <string name="setting_model_page_show_context_meter">Show context meter</string>
   <string name="setting_model_page_context_window">Context window</string>
   <string name="setting_model_page_context_window_desc">Tokens; default 200000</string>
-  <string name="setting_model_page_auto_compress">Auto compress</string>
-  <string name="setting_model_page_auto_compress_desc">At the threshold, summarize older messages (originals are kept)</string>
+  <string name="setting_model_page_auto_compress">Compression nudge</string>
+  <string name="setting_model_page_auto_compress_desc">Inject compressible ranges and tier hints at the trigger; the model still calls compress itself</string>
 
   <string name="setting_model_page_compress_trigger">Compress trigger %</string>
   <string name="setting_model_page_compress_trigger_desc">Start nudging when context usage reaches this percent</string>

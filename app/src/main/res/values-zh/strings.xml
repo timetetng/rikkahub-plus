@@ -272,8 +272,8 @@
   <string name="setting_model_page_show_context_meter">显示上下文条</string>
   <string name="setting_model_page_context_window">上下文窗口</string>
   <string name="setting_model_page_context_window_desc">token 数，默认 200000</string>
-  <string name="setting_model_page_auto_compress">自动压缩</string>
-  <string name="setting_model_page_auto_compress_desc">到阈值时摘要旧消息（原文保留，可解压）</string>
+  <string name="setting_model_page_auto_compress">压缩提醒（nudge）</string>
+  <string name="setting_model_page_auto_compress_desc">到触发线时把可压区间和层级提示注入给模型；compress 仍由模型主动调用</string>
 
   <string name="setting_model_page_compress_trigger">压缩触发线 %</string>
   <string name="setting_model_page_compress_trigger_desc">上下文占用到这个百分比开始提醒压缩</string>
