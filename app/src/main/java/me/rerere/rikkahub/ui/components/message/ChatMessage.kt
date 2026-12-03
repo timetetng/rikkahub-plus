@@ -94,6 +94,7 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.ui.theme.extendColors
+import me.rerere.rikkahub.data.compression.AcpAdapter
 import me.rerere.rikkahub.utils.isSilentReplyPrefix
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.openUrl
@@ -324,7 +325,8 @@ private fun MessagePartsBlock(
     // 长文本下开销超线性 —— 实测能把输出拖到每秒 1-2 字。
     // 身份宏很便宜（无 {{ 直接返回），保留；生成结束后 loading 转 false，正则一次性补上。
     val displayText: (String, AssistantAffectScope) -> String = { text, scope ->
-        val named = text.replaceIdentityMacros(displayUserName, displayCharName)
+        val cleaned = AcpAdapter.stripAcpTags(text)
+        val named = cleaned.replaceIdentityMacros(displayUserName, displayCharName)
         if (loading) named
         else named.replaceRegexes(rules = displayRegexRules, scope = scope, visual = true)
     }

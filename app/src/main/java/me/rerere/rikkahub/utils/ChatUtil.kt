@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.compression.AcpAdapter
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.context.Navigator
 import kotlin.uuid.Uuid
@@ -31,7 +32,8 @@ fun navigateToChatPage(
 private val MULTI_BUBBLE_MARKER_REGEX = Regex("""(?m)^[ \t\r]*<<<MSG>>>[ \t\r]*\n?""")
 
 fun Context.copyMessageToClipboard(message: UIMessage) {
-    this.writeClipboardText(message.toText().replace(MULTI_BUBBLE_MARKER_REGEX, ""))
+    val text = AcpAdapter.stripAcpTags(message.toText()).replace(MULTI_BUBBLE_MARKER_REGEX, "")
+    this.writeClipboardText(text)
 }
 
 private val ALLOWED_MIME_TYPES = setOf(
