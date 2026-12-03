@@ -1435,9 +1435,7 @@ class ChatService(
                 when (chunk) {
                     is GenerationChunk.Messages -> {
                         // 回传补的收尾消息只发给模型，按固定 id 剔除，不写回会话（界面不显示）
-                        val visibleMessages = chunk.messages
-                            .filterNot { it.id == ENVJOB_TAIL_NOTICE_ID }
-                            .filterNot { it.isSilentReply() }
+                        val visibleMessages = chunk.messages.filterNot { it.id == ENVJOB_TAIL_NOTICE_ID }
                         val updatedConversation = getConversationFlow(conversationId).value
                             .updateCurrentMessages(visibleMessages)
                         updateConversation(conversationId, updatedConversation)
@@ -1474,7 +1472,8 @@ class ChatService(
                     messageNodes = conversation.messageNodes
                         .map { node -> node.copy(messages = AcpAdapter.stripAcpTags(node.messages)) }
                         .filterNot { node ->
-                            node.messages.any { it.isSilentReply() }
+                            node.messages.getOrNull(node.selectIndex)?.isSilentReply() == true ||
+                                node.messages.lastOrNull()?.isSilentReply() == true
                         }
                 )
             }
