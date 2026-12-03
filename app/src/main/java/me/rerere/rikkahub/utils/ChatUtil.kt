@@ -28,8 +28,10 @@ fun navigateToChatPage(
     )
 }
 
+private val MULTI_BUBBLE_MARKER_REGEX = Regex("""(?m)^[ \t\r]*<<<MSG>>>[ \t\r]*\n?""")
+
 fun Context.copyMessageToClipboard(message: UIMessage) {
-    this.writeClipboardText(message.toText())
+    this.writeClipboardText(message.toText().replace(MULTI_BUBBLE_MARKER_REGEX, ""))
 }
 
 private val ALLOWED_MIME_TYPES = setOf(
