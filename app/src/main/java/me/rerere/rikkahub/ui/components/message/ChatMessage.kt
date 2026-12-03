@@ -95,6 +95,7 @@ import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.data.compression.AcpAdapter
+import me.rerere.rikkahub.utils.isSilentReply
 import me.rerere.rikkahub.utils.isSilentReplyPrefix
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.openUrl
@@ -128,6 +129,12 @@ fun ChatMessage(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
 ) {
     val message = node.messages[node.selectIndex]
+    // 静默回复：整条消息连同思维链一起不渲染；流式期间标记一开始出现就收掉
+    if (message.role == MessageRole.ASSISTANT &&
+        (message.isSilentReply() || (loading && message.isSilentReplyPrefix()))
+    ) {
+        return
+    }
     val settings = LocalSettings.current.displaySetting
     val chatFontFamily = LocalChatFontFamily.current ?: rememberChatFontFamily(settings)
     val textStyle = LocalTextStyle.current.copy(

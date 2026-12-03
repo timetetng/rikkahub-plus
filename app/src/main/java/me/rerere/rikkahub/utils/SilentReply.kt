@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.utils
 
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 
@@ -16,7 +17,16 @@ fun String.isSilentReplyPrefix(): Boolean {
 }
 
 fun UIMessage.isSilentReply(): Boolean {
+    if (role != MessageRole.ASSISTANT) return false
     if (parts.any { it is UIMessagePart.Tool }) return false
     val text = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n")
     return text.isSilentReply()
+}
+
+/** 流式期间标记还没输完时也算静默；带工具调用的消息不算。 */
+fun UIMessage.isSilentReplyPrefix(): Boolean {
+    if (role != MessageRole.ASSISTANT) return false
+    if (parts.any { it is UIMessagePart.Tool }) return false
+    val text = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n")
+    return text.isSilentReplyPrefix()
 }

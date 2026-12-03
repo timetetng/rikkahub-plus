@@ -103,6 +103,7 @@ import me.rerere.rikkahub.ui.components.ui.Tooltip
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
 import me.rerere.rikkahub.utils.isSilentReply
+import me.rerere.rikkahub.utils.isSilentReplyPrefix
 import me.rerere.rikkahub.utils.plus
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
@@ -324,7 +325,10 @@ private fun ChatListNormal(
                     .padding(top = innerPadding.calculateTopPadding()),
             ) {
             itemsIndexed(
-                items = conversation.messageNodes.filterNot { it.currentMessage.isSilentReply() },
+                items = conversation.messageNodes.filterNot { node ->
+                    node.currentMessage.isSilentReply() ||
+                        (loading && node.id == lastNodeId && node.currentMessage.isSilentReplyPrefix())
+                },
                 key = { index, item -> item.id },
             ) { index, node ->
                 Column {

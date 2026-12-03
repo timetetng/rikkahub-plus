@@ -2148,12 +2148,18 @@ class ChatService(
     }
 
     suspend fun saveConversation(conversationId: Uuid, conversation: Conversation) {
-        val exists = conversationRepo.existsConversationById(conversation.id)
-        if (!exists && conversation.title.isBlank() && conversation.messageNodes.isEmpty()) {
+        // 静默回复整条丢弃：即使收尾任务被打断/取消，也不让它落库、进历史
+        val sanitized = conversation.copy(
+            messageNodes = conversation.messageNodes.filterNot { node ->
+                node.messages.getOrNull(node.selectIndex)?.isSilentReply() == true
+            }
+        )
+        val exists = conversationRepo.existsConversationById(sanitized.id)
+        if (!exists && sanitized.title.isBlank() && sanitized.messageNodes.isEmpty()) {
             return // 新会话且为空时不保存
         }
 
-        val updatedConversation = conversation.copy()
+        val updatedConversation = sanitized.copy()
         updateConversation(conversationId, updatedConversation)
 
         if (!exists) {

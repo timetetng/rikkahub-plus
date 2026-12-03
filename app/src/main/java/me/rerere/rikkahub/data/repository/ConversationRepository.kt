@@ -24,6 +24,7 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.utils.isSilentReply
 import java.time.Instant
 import kotlin.uuid.Uuid
 
@@ -358,7 +359,10 @@ class ConversationRepository(
         return Conversation(
             id = Uuid.parse(conversationEntity.id),
             title = conversationEntity.title,
-            messageNodes = messageNodes.filter { it.messages.isNotEmpty() },
+            // 静默回复不进历史：不显示、也不参与后续上下文
+            messageNodes = messageNodes.filter { node ->
+                node.messages.isNotEmpty() && node.messages.getOrNull(node.selectIndex)?.isSilentReply() != true
+            },
             createAt = Instant.ofEpochMilli(conversationEntity.createAt),
             updateAt = Instant.ofEpochMilli(conversationEntity.updateAt),
             assistantId = Uuid.parse(conversationEntity.assistantId),
