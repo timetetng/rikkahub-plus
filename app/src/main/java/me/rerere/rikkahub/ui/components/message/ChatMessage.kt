@@ -94,6 +94,7 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.ui.theme.extendColors
+import me.rerere.rikkahub.utils.isSilentReplyPrefix
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.toMessageTimeString
@@ -429,32 +430,34 @@ private fun MessagePartsBlock(
                                     }
                                 }
                             } else {
-                                if (settings.displaySetting.showAssistantBubble) {
-                                    val renderedText = displayText(shownText, AssistantAffectScope.ASSISTANT)
-                                    val bubbles = remember(renderedText) { splitMultiBubbles(renderedText) }
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        bubbles.fastForEach { segment ->
-                                            Surface(
-                                                modifier = Modifier.animateContentSize(),
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                            ) {
-                                                Column(modifier = Modifier.padding(8.dp)) {
-                                                    MarkdownBlock(
-                                                        content = segment,
-                                                        onClickCitation = handleClickCitation,
-                                                    )
+                                val renderedText = displayText(shownText, AssistantAffectScope.ASSISTANT)
+                                if (!renderedText.isSilentReplyPrefix()) {
+                                    if (settings.displaySetting.showAssistantBubble) {
+                                        val bubbles = remember(renderedText) { splitMultiBubbles(renderedText) }
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            bubbles.fastForEach { segment ->
+                                                Surface(
+                                                    modifier = Modifier.animateContentSize(),
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
+                                                ) {
+                                                    Column(modifier = Modifier.padding(8.dp)) {
+                                                        MarkdownBlock(
+                                                            content = segment,
+                                                            onClickCitation = handleClickCitation,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
+                                    } else {
+                                        MarkdownBlock(
+                                            content = renderedText,
+                                            onClickCitation = handleClickCitation,
+                                            modifier = Modifier
+                                                .animateContentSize()
+                                        )
                                     }
-                                } else {
-                                    MarkdownBlock(
-                                        content = displayText(shownText, AssistantAffectScope.ASSISTANT),
-                                        onClickCitation = handleClickCitation,
-                                        modifier = Modifier
-                                            .animateContentSize()
-                                    )
                                 }
                             }
                         }

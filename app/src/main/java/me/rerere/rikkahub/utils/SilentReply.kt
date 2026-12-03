@@ -9,6 +9,12 @@ const val SILENT_REPLY_MARKER = "<<<SILENT>>>"
 fun String.isSilentReply(): Boolean =
     trim().removeSurrounding("```").trim() == SILENT_REPLY_MARKER
 
+/** 流式期间标记还没输完时也算静默，避免 <<<SILENT 闪在气泡里。 */
+fun String.isSilentReplyPrefix(): Boolean {
+    val text = trimStart().removePrefix("```").trimStart()
+    return text.isNotEmpty() && SILENT_REPLY_MARKER.startsWith(text)
+}
+
 fun UIMessage.isSilentReply(): Boolean {
     if (parts.any { it is UIMessagePart.Tool }) return false
     val text = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n")
