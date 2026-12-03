@@ -102,6 +102,7 @@ import me.rerere.rikkahub.ui.components.ui.RabbitLoadingIndicator
 import me.rerere.rikkahub.ui.components.ui.Tooltip
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
+import me.rerere.rikkahub.utils.isSilentReply
 import me.rerere.rikkahub.utils.plus
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
@@ -278,6 +279,7 @@ private fun ChatListNormal(
         }
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
+    val lastNodeId = conversation.messageNodes.lastOrNull()?.id
 
     Box(
         modifier = Modifier
@@ -322,7 +324,7 @@ private fun ChatListNormal(
                     .padding(top = innerPadding.calculateTopPadding()),
             ) {
             itemsIndexed(
-                items = conversation.messageNodes,
+                items = conversation.messageNodes.filterNot { it.currentMessage.isSilentReply() },
                 key = { index, item -> item.id },
             ) { index, node ->
                 Column {
@@ -343,7 +345,7 @@ private fun ChatListNormal(
                             model = node.currentMessage.modelId?.let(modelById::get),
                             provider = node.currentMessage.modelId?.let(providerByModelId::get),
                             assistant = assistant,
-                            loading = loading && index == lastMessageIndex,
+                            loading = loading && node.id == lastNodeId,
                             onRegenerate = {
                                 onRegenerate(node.currentMessage)
                             },
@@ -374,7 +376,7 @@ private fun ChatListNormal(
                             onClearTranslation = onClearTranslation,
                             onToolApproval = onToolApproval,
                             onToolAnswer = onToolAnswer,
-                            lastMessage = index == lastMessageIndex,
+                            lastMessage = node.id == lastNodeId,
                         )
                     }
                 }
