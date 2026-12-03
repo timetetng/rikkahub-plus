@@ -72,6 +72,7 @@ import me.rerere.rikkahub.data.ai.GenerationChunk
 import me.rerere.rikkahub.data.ai.GenerationHandler
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.LocalTools
+import me.rerere.rikkahub.data.compression.AcpAdapter
 import me.rerere.rikkahub.data.compression.AcpRuntime
 import me.rerere.rikkahub.data.compression.CompressionEngine
 import me.rerere.rikkahub.data.compression.TokenEstimator
@@ -1465,7 +1466,13 @@ class ChatService(
             Logging.log(TAG, "handleMessageComplete: $it")
             Logging.log(TAG, it.stackTraceToString())
         }.onSuccess {
-            val finalConversation = getConversationFlow(conversationId).value
+            val finalConversation = getConversationFlow(conversationId).value.let { conversation ->
+                conversation.copy(
+                    messageNodes = conversation.messageNodes.map { node ->
+                        node.copy(messages = AcpAdapter.stripAcpTags(node.messages))
+                    }
+                )
+            }
             saveConversation(conversationId, finalConversation)
 
             launchWithConversationReference(conversationId) {

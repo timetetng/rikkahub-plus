@@ -218,16 +218,16 @@ object AcpAdapter {
         else -> ""
     }
 
-    private val ACP_TAG_REGEX = Regex("""^<acp\b[^>]*>.*?</acp>\s*""", RegexOption.DOT_MATCHES_ALL)
+    private val ACP_TAG_REGEX = Regex("""<acp\b[^>]*>[^<]*</acp>\s*""")
 
     /** 去掉只给模型看的 ref 标签，避免它们出现在 UI / 落库消息里。 */
     fun stripAcpTags(text: String): String =
-        if (text.startsWith("<acp")) text.replaceFirst(ACP_TAG_REGEX, "") else text
+        if (text.contains("<acp")) ACP_TAG_REGEX.replace(text, "").trimStart('\n') else text
 
     fun stripAcpTags(messages: List<UIMessage>): List<UIMessage> = messages.map { message ->
         if (message.parts.none {
-                (it is UIMessagePart.Text && it.text.startsWith("<acp")) ||
-                    (it is UIMessagePart.Reasoning && it.reasoning.startsWith("<acp"))
+                (it is UIMessagePart.Text && it.text.contains("<acp")) ||
+                    (it is UIMessagePart.Reasoning && it.reasoning.contains("<acp"))
             }) {
             message
         } else {
