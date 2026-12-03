@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import me.rerere.rikkahub.data.compression.AcpAdapter
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -250,7 +251,9 @@ fun createCompressionTools(
             val start = indexById[block.startMessageId]
             val end = indexById[block.endMessageId]
             val original = if (start != null && end != null && start <= end) {
-                messages.subList(start, end + 1).joinToString("\n\n") { it.summaryAsText() }
+                AcpAdapter.stripAcpTags(
+                    messages.subList(start, end + 1).joinToString("\n\n") { it.summaryAsText() }
+                )
             } else {
                 "(original messages are no longer in the current branch)"
             }

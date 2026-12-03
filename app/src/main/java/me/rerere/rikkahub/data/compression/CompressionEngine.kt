@@ -153,7 +153,7 @@ class CompressionEngine(
             startIndex = range.startIndex,
             endIndex = range.endIndex,
             topic = topic,
-            summary = summary,
+            summary = AcpAdapter.stripAcpTags(summary),
             originalTokens = range.tokens,
             summaryTokens = TokenEstimator.estimateText(summary),
             sourceCount = range.endIndex - range.startIndex + 1,
