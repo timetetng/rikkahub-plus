@@ -58,6 +58,8 @@ import me.rerere.rikkahub.data.model.buildExampleMessages
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.utils.applyPlaceholders
+import me.rerere.rikkahub.utils.SILENT_REPLY_MARKER
+import me.rerere.rikkahub.utils.isSilentReply
 import java.util.Locale
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -224,6 +226,8 @@ class GenerationHandler(
                     append(listing)
                 }
                 append("</long_term_memory>")
+                appendLine()
+                appendLine("If you have nothing to say this turn, output exactly $SILENT_REPLY_MARKER and nothing else. It will be dropped before display and history.")
             },
             constraints = emptyList(),
         )
@@ -332,7 +336,10 @@ class GenerationHandler(
                     messages = messages,
                     onUpdateMessages = { updated ->
                         // ACP 的 ref 标签只给模型看，UI/落库必须用无标签视图
-                        val display = AcpAdapter.stripAcpTags(updated)
+                        val display = AcpAdapter.stripAcpTags(updated).let { msgs ->
+                            // 模型选择静默时，整条消息不给 UI，也不进入下一轮上下文
+                            if (msgs.lastOrNull()?.isSilentReply() == true) msgs.dropLast(1) else msgs
+                        }
                         messages = display.transforms(
                             transformers = outputTransformers,
                             context = context,
@@ -614,6 +621,8 @@ class GenerationHandler(
                         appendLine()
                         append(buildRecentChatsPrompt(assistant, conversationRepo))
                     }
+                    appendLine()
+                    appendLine("If you have nothing to say this turn, output exactly $SILENT_REPLY_MARKER and nothing else. It will be dropped before display and history.")
                 },
                 constraints = emptyList(),
             )

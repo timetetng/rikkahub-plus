@@ -126,6 +126,7 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import me.rerere.rikkahub.utils.applyPlaceholders
+import me.rerere.rikkahub.utils.isSilentReply
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.rikkahub.utils.sendNotification
 import me.rerere.rikkahub.utils.cancelNotification
@@ -1468,9 +1469,11 @@ class ChatService(
         }.onSuccess {
             val finalConversation = getConversationFlow(conversationId).value.let { conversation ->
                 conversation.copy(
-                    messageNodes = conversation.messageNodes.map { node ->
-                        node.copy(messages = AcpAdapter.stripAcpTags(node.messages))
-                    }
+                    messageNodes = conversation.messageNodes
+                        .map { node -> node.copy(messages = AcpAdapter.stripAcpTags(node.messages)) }
+                        .filterNot { node ->
+                            node.messages.getOrNull(node.selectIndex)?.isSilentReply() == true
+                        }
                 )
             }
             saveConversation(conversationId, finalConversation)
