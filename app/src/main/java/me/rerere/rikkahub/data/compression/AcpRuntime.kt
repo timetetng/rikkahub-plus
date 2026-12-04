@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.compression
 
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.BuildConfig
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.contextTokensFromUsage
@@ -77,6 +78,32 @@ class AcpRuntime(
         return result
     }
 
+    /**
+     * 手动「立即压缩」用：跑一遍和生成时相同的管线，拿到可压缩区间。
+     * 同时把新分配的 refs 落盘，保证随后 applyCompression 能解析区间。
+     */
+    fun planCompression(
+        conversationId: Uuid,
+        messages: List<UIMessage>,
+        config: AcpConfig,
+    ): List<AcpPipeline.Range> {
+        val state = store.load(conversationId)
+        val cores = AcpAdapter.toCores(messages)
+        val estimated = pipeline.estimateVisibleTokens(cores, state)
+        val used = messages.contextTokensFromUsage() ?: estimated
+        val turn = pipeline.processTurn(
+            AcpPipeline.ProcessTurnInput(
+                messages = cores,
+                state = state,
+                config = config,
+                tokenCount = used,
+                renderTags = AcpPipeline.RenderStrategy.ALL,
+            )
+        )
+        if (turn.state != state) store.save(conversationId, turn.state)
+        return turn.nudge?.compressibleRanges.orEmpty()
+    }
+
     fun decompress(conversationId: Uuid, blockIds: List<String>): List<String> {
         val state = store.load(conversationId)
         val found = blockIds.mapNotNull { state.blockById(it) }
@@ -117,26 +144,217 @@ class AcpRuntime(
         val cores = AcpAdapter.toCores(messages)
         val state = pipeline.reconcileLiveIds(initial, cores.map { it.id }.toSet())
         if (state !== initial) store.save(conversationId, state)
+
         val estimated = pipeline.estimateVisibleTokens(cores, state)
-        val used = messages.contextTokensFromUsage() ?: estimated
-        val blocks = state.activeBlocks()
-        val saved = blocks.sumOf { it.compressedTokens }
-        return buildString {
-            append("used≈").append(used).append(" / ").append(config.modelContextLimit)
-            append(" (").append(used * 100 / config.modelContextLimit.coerceAtLeast(1)).append("%)\n")
-            append("blocks=").append(blocks.size).append(" saved≈").append(saved).append('\n')
-            blocks.forEach { block ->
-                append(block.blockId).append(" T").append(block.tier)
-                append(" ").append(block.effectiveMessageIds.size).append(" msgs")
-                if (block.topic.isNotBlank()) append(" · ").append(block.topic)
-                append('\n')
+        val providerUsed = messages.contextTokensFromUsage()
+        val used = providerUsed ?: estimated
+
+        // 和真正发给模型的上下文跑同一条管线（assign refs → prune → hide compress calls），
+        // 保证 acp_status 报告的就是 sent view，而不是原始会话视图（对齐 pi status-tool）。
+        val turn = pipeline.processTurn(
+            AcpPipeline.ProcessTurnInput(
+                messages = cores,
+                state = state,
+                config = config,
+                tokenCount = used,
+                renderTags = AcpPipeline.RenderStrategy.ALL,
+            )
+        )
+        val processed = turn.messages
+        val viewState = turn.state
+        val nudge = turn.nudge
+        val active = viewState.activeBlocks().sortedBy { numericBlockId(it.blockId) }
+
+        // CONTEXT BREAKDOWN：可见消息按 tool / text 分类，summary 单独算（同 acp-kernel collectVisible）
+        val covered = viewState.coveredMessageIds()
+        val toolCallNames = processed
+            .filter { it.contentType == AcpContentType.TOOL_CALL && it.toolCallId != null && it.toolName != null }
+            .associate { it.toolCallId!! to it.toolName!! }
+        var totalTool = 0
+        var totalText = 0
+        val toolTokens = linkedMapOf<String, Int>()
+        for (message in processed) {
+            if (message.id in covered) continue
+            val tokens = AcpTokenizer.countMessageTokens(message)
+            if (tokens <= 0) continue
+            if (message.isToolMessage) {
+                totalTool += tokens
+                val name = message.toolName
+                    ?: message.toolCallId?.let { toolCallNames[it] }
+                    ?: "tool"
+                toolTokens[name] = (toolTokens[name] ?: 0) + tokens
+            } else {
+                totalText += tokens
             }
-            if (state.rules.isNotEmpty()) {
-                append("rules:\n")
-                state.rules.forEach { append("- ").append(it.id).append(": ").append(it.text).append('\n') }
+        }
+        val summaryTokens = active.sumOf { AcpTokenizer.countTokens(it.summary) }
+        val total = totalTool + totalText + summaryTokens
+
+        return buildString {
+            append("ACTIVE SURFACE: pack=default | host=rikkahub ").append(BuildConfig.VERSION_NAME)
+            append("\n\nCONTEXT BREAKDOWN\n")
+            append("  ").append(formatK(totalTool)).append(" tool (").append(pct(totalTool, total)).append("%) | ")
+            append(formatK(totalText)).append(" text (").append(pct(totalText, total)).append("%) | ")
+            append(formatK(summaryTokens)).append(" summaries (").append(pct(summaryTokens, total)).append("%)")
+            if (toolTokens.isNotEmpty()) {
+                append("\n  Top tools: ")
+                append(
+                    toolTokens.entries.sortedByDescending { it.value }.take(3)
+                        .joinToString(", ") { "${it.key} (${pct(it.value, total)}%)" }
+                )
+            }
+
+            append("\n\n")
+            if (active.isEmpty()) {
+                append("COMPRESSED BLOCKS\n  No compressed blocks.")
+            } else {
+                append("COMPRESSED BLOCKS — ").append(active.size).append(" active (")
+                append(formatK(summaryTokens)).append(" summary, ")
+                append(formatK(active.sumOf { it.compressedTokens })).append(" original)")
+                val tierParts = listOf(1, 2, 3).mapNotNull { tier ->
+                    val tierBlocks = active.filter { it.tier == tier }
+                    if (tierBlocks.isEmpty()) null else {
+                        "T$tier: ${formatK(tierBlocks.sumOf { AcpTokenizer.countTokens(it.summary) })} (${tierBlocks.size} blocks)"
+                    }
+                }
+                if (tierParts.size > 1) append("\n  Tier usage: ").append(tierParts.joinToString(" | "))
+                active.sortedByDescending { it.compressedTokens }.take(STATUS_BLOCK_LIMIT).forEach { block ->
+                    append("\n  ").append(block.blockId).append(" (T").append(block.tier).append(")  ")
+                    append(formatK(block.compressedTokens)).append("→")
+                    append(formatK(AcpTokenizer.countTokens(block.summary)))
+                    append("  ").append(block.effectiveMessageIds.size).append(" msgs  \"")
+                    append(block.topic.ifBlank { "(no topic)" }).append('"')
+                }
+                if (active.size > STATUS_BLOCK_LIMIT) {
+                    append("\n  ... and ").append(active.size - STATUS_BLOCK_LIMIT).append(" more blocks")
+                }
+            }
+
+            append("\n\nTip: decompress/search_context to inspect a compressed range; acp_status after compress gives the authoritative reading.")
+
+            if (providerUsed != null && providerUsed > 0 && config.modelContextLimit > 0) {
+                append("\n\nEstimate: ").append(formatKLower(estimated))
+                append(" (").append(pct(estimated, config.modelContextLimit)).append("%)")
+                append("   |   Provider-reported: ").append(formatKLower(providerUsed))
+                append(" (").append(pct(providerUsed, config.modelContextLimit)).append("%)")
+            }
+
+            if (nudge != null) {
+                append("\n\nNudge: ").append(if (nudge.shouldInject) "ACTIVE" else "idle")
+                append(" — ").append(nudge.reason)
+                append("\n\n").append(formatRanges(nudge.compressibleRanges, nudge.protectedRanges))
+            }
+
+            append("\n\nDelegate usage: none this session.")
+
+            val rules = viewState.rules
+            if (rules.isNotEmpty()) {
+                append("\n\nRules:\n")
+                rules.forEach { append("- ").append(it.id).append(": ").append(it.text).append('\n') }
             }
         }
     }
+
+    private data class StatusRange(
+        var startRef: String,
+        var endRef: String,
+        val startPos: Int,
+        var endPos: Int,
+        var count: Int,
+        var tokens: Int,
+        var userMsgs: Int = 0,
+        var compressibleTokens: Int = 0,
+        var protectedTokens: Int = 0,
+        var protectedTools: List<String> = emptyList(),
+        val toolPct: Int = 0,
+        val textPct: Int = 0,
+    )
+
+    private fun formatRanges(
+        compressible: List<AcpPipeline.Range>,
+        protectedRanges: List<AcpPipeline.Range>,
+    ): String {
+        if (compressible.isEmpty() && protectedRanges.isEmpty()) {
+            return "[No specific ranges detected — compress any consumed content.]"
+        }
+        val entries = mutableListOf<StatusRange>()
+        compressible.forEach { range ->
+            entries += StatusRange(
+                startRef = range.startRef,
+                endRef = range.endRef,
+                startPos = if (range.startIndex > 0) range.startIndex else refNum(range.startRef),
+                endPos = if (range.endIndex > 0) range.endIndex else refNum(range.endRef),
+                count = range.count,
+                tokens = range.tokens,
+                userMsgs = range.userMsgs,
+                compressibleTokens = range.tokens,
+                toolPct = range.toolPct,
+                textPct = range.textPct,
+            )
+        }
+        protectedRanges.forEach { range ->
+            entries += StatusRange(
+                startRef = range.startRef,
+                endRef = range.endRef,
+                startPos = if (range.startIndex > 0) range.startIndex else refNum(range.startRef),
+                endPos = if (range.endIndex > 0) range.endIndex else refNum(range.endRef),
+                count = range.count,
+                tokens = range.tokens,
+                protectedTokens = range.tokens,
+                protectedTools = range.tools.ifEmpty { listOf("protected") },
+            )
+        }
+        entries.sortWith(compareBy({ it.startPos }, { refNum(it.startRef) }))
+        val merged = mutableListOf<StatusRange>()
+        for (entry in entries) {
+            val last = merged.lastOrNull()
+            if (last != null && entry.startPos <= last.endPos + 1) {
+                last.endRef = entry.endRef
+                last.endPos = maxOf(last.endPos, entry.endPos)
+                last.count += entry.count
+                last.tokens += entry.tokens
+                last.userMsgs += entry.userMsgs
+                last.compressibleTokens += entry.compressibleTokens
+                last.protectedTokens += entry.protectedTokens
+                last.protectedTools = (last.protectedTools + entry.protectedTools).distinct()
+            } else {
+                merged += entry
+            }
+        }
+        val lines = merged.map { range ->
+            val userNote = if (range.userMsgs > 0) {
+                " · ${range.userMsgs} user msg${if (range.userMsgs > 1) "s" else ""}"
+            } else ""
+            when {
+                range.protectedTokens > 0 && range.compressibleTokens == 0 ->
+                    "  ${range.startRef}–${range.endRef}  ${range.count} msgs  ${formatK(range.tokens)} " +
+                        "[PROTECTED: ${range.protectedTools.joinToString(", ")} — not compressible]"
+                range.protectedTokens > 0 ->
+                    "  ${range.startRef}–${range.endRef}  ${range.count} msgs  ${formatK(range.tokens)} " +
+                        "[${formatK(range.compressibleTokens)} compressible | " +
+                        "${formatK(range.protectedTokens)} protected: ${range.protectedTools.joinToString(", ")}]$userNote"
+                else ->
+                    "  ${range.startRef}–${range.endRef}  ${range.count} msgs  ${formatK(range.tokens)} " +
+                        "[tool ${range.toolPct}% | text ${range.textPct}%]$userNote"
+            }
+        }
+        return "Compressible ranges (${merged.size}, oldest first):\n" + lines.joinToString("\n")
+    }
+
+    private fun formatK(tokens: Int): String =
+        if (tokens >= 1_000) String.format("%.1fK", tokens / 1000.0) else tokens.toString()
+
+    private fun formatKLower(tokens: Int): String =
+        if (tokens >= 1_000) String.format("%.1fk", tokens / 1000.0) else tokens.toString()
+
+    private fun pct(part: Int, total: Int): Int =
+        if (part <= 0 || total <= 0) 0 else Math.round(part * 100.0 / total).toInt()
+
+    private fun refNum(ref: String): Int =
+        Regex("\\d+").find(ref)?.value?.toIntOrNull() ?: 0
+
+    private fun numericBlockId(blockId: String): Int =
+        blockId.removePrefix("b").toIntOrNull() ?: 0
 
     fun search(
         conversationId: Uuid,
@@ -162,6 +380,7 @@ class AcpRuntime(
     companion object {
         const val MAX_RULE_CHARS = 300
         const val MAX_RULES = 50
+        const val STATUS_BLOCK_LIMIT = 30
 
         fun nudgeText(nudge: AcpPipeline.Nudge?, terminalEscape: String?): String? {
             if (nudge == null || (!nudge.shouldInject && terminalEscape == null)) return null

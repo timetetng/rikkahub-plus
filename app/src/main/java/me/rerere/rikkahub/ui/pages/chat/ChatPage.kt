@@ -100,8 +100,6 @@ import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getCurrentChatModel
 import me.rerere.ai.core.MessageRole
-import me.rerere.rikkahub.data.compression.CompressionStore
-import me.rerere.rikkahub.data.compression.TokenEstimator
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
@@ -434,17 +432,18 @@ private fun ChatPageContent(
     val assistant = setting.getCurrentAssistant()
 
     // 上下文条：有 provider usage 用真实值；否则异步估算（首次加载 jtokkit 不卡 UI）
-    val compressionStore: CompressionStore = koinInject()
-    var compressionState by remember(conversation.id) {
-        mutableStateOf(compressionStore.load(conversation.id))
+    // 压缩面板直接读 ACP 侧车，和生成时实际生效的管线同源。
+    val acpRuntime: AcpRuntime = koinInject()
+    var acpState by remember(conversation.id) {
+        mutableStateOf(acpRuntime.loadState(conversation.id))
     }
+    var acpStatusText by remember(conversation.id) { mutableStateOf("") }
     var compressing by remember { mutableStateOf(false) }
     val compressScope = rememberCoroutineScope()
     var showCompressionPanel by remember { mutableStateOf(false) }
     val realContextTokens = remember(conversation.currentMessages) {
         conversation.currentMessages.contextTokensFromUsage()
     }
-    val acpRuntime: AcpRuntime = koinInject()
     var estimatedTokens by remember { mutableIntStateOf(0) }
     LaunchedEffect(conversation.id, conversation.currentMessages, setting.contextWindowTokens) {
         estimatedTokens = withContext(Dispatchers.Default) {
@@ -452,9 +451,17 @@ private fun ChatPageContent(
             acpRuntime.estimateContextTokens(conversation.id, conversation.currentMessages, acpConfig)
         }
     }
+    LaunchedEffect(showCompressionPanel, conversation.currentMessages, setting.contextWindowTokens) {
+        if (showCompressionPanel) {
+            acpStatusText = withContext(Dispatchers.Default) {
+                acpRuntime.status(conversation.id, conversation.currentMessages, setting.toAcpConfig())
+            }
+            acpState = acpRuntime.loadState(conversation.id)
+        }
+    }
     val contextUsedTokens = realContextTokens ?: estimatedTokens
-    val savedTokens = remember(compressionState) {
-        compressionState.activeBlocks().sumOf { it.savingsTokens }
+    val savedTokens = remember(acpState) {
+        acpState.activeBlocks().sumOf { it.compressedTokens }
     }
     val contextMeterSlot: (@Composable () -> Unit)? = if (setting.showContextMeter) {
         {
@@ -850,16 +857,20 @@ private fun ChatPageContent(
 
         if (showCompressionPanel) {
             CompressionPanel(
-                state = compressionState,
+                state = acpState,
+                statusText = acpStatusText,
                 usedTokens = contextUsedTokens,
                 windowTokens = setting.contextWindowTokens,
+                estimated = realContextTokens == null,
                 onDecompress = { block ->
-                    compressionState = compressionStore.update(conversation.id) { state ->
-                        state.copy(
-                            blocks = state.blocks.map { existing ->
-                                if (existing.id == block.id) existing.copy(active = false) else existing
-                            }
-                        )
+                    compressScope.launch {
+                        acpRuntime.decompress(conversation.id, listOf(block.blockId))
+                        acpState = acpRuntime.loadState(conversation.id)
+                        acpStatusText = withContext(Dispatchers.Default) {
+                            acpRuntime.status(
+                                conversation.id, conversation.currentMessages, setting.toAcpConfig(),
+                            )
+                        }
                     }
                 },
                 onCompressNow = {
@@ -867,8 +878,13 @@ private fun ChatPageContent(
                         compressing = true
                         try {
                             vm.compressNow()
-                            compressionState = compressionStore.load(conversation.id)
                         } finally {
+                            acpState = acpRuntime.loadState(conversation.id)
+                            acpStatusText = withContext(Dispatchers.Default) {
+                                acpRuntime.status(
+                                    conversation.id, conversation.currentMessages, setting.toAcpConfig(),
+                                )
+                            }
                             compressing = false
                         }
                     }
@@ -1290,3 +1306,4 @@ private fun GreetingPickerDialog(
         }
     }
 }
+��i��k�w��_�Ye��jֿ�ǫ�O�z��z���I���q�!{��{���]��u�޸�n��o8��

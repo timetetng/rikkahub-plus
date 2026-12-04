@@ -161,7 +161,7 @@ fun createAcpTools(
 
     val status = Tool(
         name = "acp_status",
-        description = "Show context usage, active compression blocks, rules and refs.",
+        description = "Context status: sent-view token breakdown (tool/text/summaries, top tools), active compression blocks, estimate vs provider usage, nudge decision, compressible+protected ranges, rules.",
         needsApproval = { false },
         parameters = { InputSchema.Obj(properties = buildJsonObject { }, required = emptyList()) },
         execute = {

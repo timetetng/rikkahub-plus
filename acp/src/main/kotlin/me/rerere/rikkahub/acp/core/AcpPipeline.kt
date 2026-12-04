@@ -53,6 +53,8 @@ class AcpPipeline(
         val toolPct: Int = 0,
         val textPct: Int = 100,
         val userMsgs: Int = 0,
+        /** 保护区里的工具名（status/formatRanges 展示用）。 */
+        val tools: List<String> = emptyList(),
     )
 
     data class BlockSpan(val blockId: String, val tier: Int, val startRef: String, val endRef: String)
@@ -792,6 +794,7 @@ class AcpPipeline(
                     toolPct = if (isTool) 100 else 0,
                     textPct = if (isTool) 0 else 100,
                     userMsgs = if (message.role == AcpRole.USER) 1 else 0,
+                    tools = listOfNotNull(message.toolName).ifEmpty { listOf("protected") },
                 )
                 protectedGap = false
                 gapBefore = true
@@ -1001,7 +1004,7 @@ class AcpPipeline(
             shouldInject = tier != null && !cooldown,
             reason = if (cooldown && tier != null) "$reason (cooldown ${state.turn - state.nudge.lastInjectTurn}/${config.nudge.frequency} turns)" else reason,
             compressibleRanges = effectiveRanges,
-            protectedRanges = emptyList(),
+            protectedRanges = recommendation.protected,
             activeBlockSpans = active.mapNotNull { block ->
                 val start = block.startRef
                 val end = block.endRef

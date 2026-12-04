@@ -75,6 +75,7 @@ import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.LocalTools
 import me.rerere.rikkahub.data.compression.AcpAdapter
 import me.rerere.rikkahub.data.compression.AcpRuntime
+import me.rerere.rikkahub.data.compression.toAcpConfig
 import me.rerere.rikkahub.data.compression.CompressionEngine
 import me.rerere.rikkahub.data.compression.TokenEstimator
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
@@ -2032,10 +2033,71 @@ class ChatService(
         val settings = settingsStore.settingsFlow.value
         if (!settings.contextCompressionEnabled) return false
         val conversation = getConversationFlow(conversationId).value
+        val messages = conversation.currentMessages
+        if (messages.isEmpty()) return false
         val assistant = settings.getAssistantById(conversation.assistantId)
             ?: settings.getCurrentAssistant()
-        val result = maybeAutoCompress(conversationId, conversation, assistant, settings, force = true)
-        return result?.compressed == true
+        val acpConfig = settings.toAcpConfig()
+
+        // 和生成时同一条 ACP 管线：refs → prune → recommend，拿到可压缩区间。
+        val ranges = acpRuntime.planCompression(conversationId, messages, acpConfig)
+        if (ranges.isEmpty()) return false
+        val state = acpRuntime.loadState(conversationId)
+
+        // 手动压缩最多取 3 段（按体积），按原始顺序提交，避免一次按钮触发太多摘要调用。
+        val chosen = ranges.withIndex()
+            .sortedByDescending { it.value.tokens }
+            .take(3)
+            .sortedBy { it.index }
+            .map { it.value }
+
+        val model = settings.findModelById(settings.compressModelId)
+            ?: settings.findModelById(assistant.chatModelId ?: settings.chatModelId)
+            ?: settings.getCurrentChatModel()
+            ?: return false
+        val provider = model.findProvider(settings.providers) ?: return false
+        val providerHandler = providerManager.getProviderByType(provider)
+        val target = (settings.contextWindowTokens.toLong() * settings.compressTargetPercent / 100)
+            .toInt().coerceAtLeast(2_000)
+
+        val specs = mutableListOf<me.rerere.rikkahub.acp.core.AcpPipeline.RangeSpec>()
+        for (range in chosen) {
+            val startRaw = state.messageRefs.byRef[range.startRef] ?: continue
+            val endRaw = state.messageRefs.byRef[range.endRef] ?: continue
+            val startIndex = messages.indexOfFirst { it.id == startRaw }
+            val endIndex = messages.indexOfFirst { it.id == endRaw }
+            if (startIndex < 0 || endIndex < startIndex) continue
+            val chunk = messages.subList(startIndex, endIndex + 1)
+            val summary = runCatching {
+                val prompt = settings.compressPrompt.applyPlaceholders(
+                    "content" to chunk.joinToString("\n\n") { it.summaryAsText() },
+                    "target_tokens" to target.toString(),
+                    "additional_context" to "",
+                    "locale" to Locale.getDefault().displayName,
+                )
+                providerHandler.generateText(
+                    providerSetting = provider,
+                    messages = listOf(UIMessage.user(prompt)),
+                    params = backgroundTextGenerationParams(model),
+                ).message.toText().trim()
+            }.getOrNull()
+            if (summary.isNullOrBlank()) {
+                Log.w(TAG, "compressNow: summary failed for ${range.startRef}..${range.endRef}")
+                continue
+            }
+            val topic = chunk.firstOrNull { it.role == MessageRole.USER }
+                ?.toText()?.lineSequence()?.firstOrNull()?.take(40).orEmpty()
+            specs += me.rerere.rikkahub.acp.core.AcpPipeline.RangeSpec(
+                startRef = range.startRef,
+                endRef = range.endRef,
+                summary = summary,
+                topic = topic,
+            )
+        }
+        if (specs.isEmpty()) return false
+        val result = acpRuntime.applyCompression(conversationId, messages, acpConfig, specs)
+        Log.i(TAG, "compressNow(acp): blocks=${result.blocksCreated} errors=${result.errors}")
+        return result.blocksCreated > 0
     }
 
     private fun buildContextNudgeText(result: AutoCompressResult): String {
