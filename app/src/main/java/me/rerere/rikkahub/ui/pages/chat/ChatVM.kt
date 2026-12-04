@@ -92,6 +92,8 @@ class ChatVM(
         // 初始化对话
         viewModelScope.launch {
             chatService.initializeConversation(_conversationId)
+            // 上次进程被杀时可能卡在工具调用，打开会话时自动收尾并续跑
+            chatService.recoverInterruptedGeneration(_conversationId)
         }
 
         // 记住对话ID, 方便下次启动恢复

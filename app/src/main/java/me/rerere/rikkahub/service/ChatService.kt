@@ -1582,6 +1582,71 @@ class ChatService(
         )
     }
 
+    /**
+     * 进程被杀后重新打开会话时的恢复：
+     * 最后一条助手消息里可能残留“执行到一半”的工具调用，没人会再填结果，UI 就永远转圈。
+     * - Pending（等用户审批）：不动，等用户处理
+     * - Auto（随进程一起被杀）：标记为 interrupted，给模型一个明确的失败结果
+     * - Approved/Denied/Answered：保留，交给 GenerationHandler 继续执行
+     * 处理完自动续跑一次，让模型接着干。
+     */
+    fun recoverInterruptedGeneration(conversationId: Uuid) {
+        val session = getOrCreateSession(conversationId)
+        if (session.isGenerating) return
+
+        val job = appScope.launch {
+            try {
+                val conversation = getConversationFlow(conversationId).value
+                val lastNode = conversation.messageNodes.lastOrNull() ?: return@launch
+                if (lastNode.role != MessageRole.ASSISTANT) return@launch
+
+                val lastMessage = lastNode.currentMessage
+                val unfinished = lastMessage.getTools().filter { !it.isExecuted }
+                if (unfinished.isEmpty()) return@launch
+                val hasPending = unfinished.any { it.isPending }
+
+                val updatedParts = lastMessage.parts.map { part ->
+                    if (part is UIMessagePart.Tool &&
+                        !part.isExecuted &&
+                        part.approvalState is ToolApprovalState.Auto
+                    ) {
+                        part.copy(
+                            output = listOf(
+                                UIMessagePart.Text(
+                                    """{"status":"interrupted","error":"App process was killed before this tool finished."}"""
+                                )
+                            ),
+                            approvalState = ToolApprovalState.Denied("Interrupted by app restart")
+                        )
+                    } else {
+                        part
+                    }
+                }
+                val updatedMessage = lastMessage.copy(parts = updatedParts).finishReasoning()
+                val updatedConversation = conversation.copy(
+                    messageNodes = conversation.messageNodes.dropLast(1) + lastNode.copy(
+                        messages = lastNode.messages.map { message ->
+                            if (message.id == lastMessage.id) updatedMessage else message
+                        }
+                    )
+                )
+                saveConversation(conversationId, updatedConversation)
+
+                // 还有工具在等用户审批：先把同批被中断的 Auto 工具收尾，等用户处理
+                if (hasPending) {
+                    Log.i(TAG, "recoverInterruptedGeneration: pending approval, cleanup only $conversationId")
+                    return@launch
+                }
+
+                Log.i(TAG, "recoverInterruptedGeneration: resuming $conversationId")
+                handleMessageComplete(conversationId)
+            } catch (e: Exception) {
+                Log.e(TAG, "recoverInterruptedGeneration failed: $conversationId", e)
+            }
+        }
+        session.setJob(job)
+    }
+
     private suspend fun finishInterruptedPendingTools(conversationId: Uuid) {
         val currentConversation = getConversationFlow(conversationId).value
         val lastNode = currentConversation.messageNodes.lastOrNull() ?: return
