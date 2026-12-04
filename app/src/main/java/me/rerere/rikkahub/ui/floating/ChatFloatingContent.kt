@@ -474,5 +474,5 @@ private fun FloatingChatUiState.statusText(): String {
 private fun GenerationPhase.RunningTool.displayName(): String {
     if (toolName != PHONE_USE_TOOL_NAME) return toolName
     return phoneUseActionOf(input)?.let { "$toolName · $it" } ?: toolName
+
 }
-��i��k�w��_�Ye��jֿ�ǫ�O�z��z���I���q�!{��{���]��u�޸ۮ9󎻖�
