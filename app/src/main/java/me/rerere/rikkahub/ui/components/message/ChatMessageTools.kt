@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -362,7 +363,14 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             }
         }
 
-        else -> stringResource(R.string.chat_message_tool_call_generic, tool.toolName)
+        else -> {
+            val summary = toolInputSummary(tool)
+            if (summary.isBlank()) {
+                stringResource(R.string.chat_message_tool_call_generic, tool.toolName)
+            } else {
+                "${tool.toolName}: $summary"
+            }
+        }
     }
 
     // 判断是否有额外内容需要显示
@@ -410,7 +418,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             val hasPath = extractToolField(rawInput, "path") != null
             hasPath || content != null
         }
-        else -> false
+        else -> !tool.isExecuted && tool.input.isNotBlank()
     } || isDenied || images.isNotEmpty()
 
     ControlledChainOfThoughtStep(
@@ -470,7 +478,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         } else {
             null
         },
-        onClick = if (content != null || isPending || images.isNotEmpty()) {
+        onClick = if (content != null || isPending || images.isNotEmpty() || tool.input.isNotBlank()) {
             { showResult = true }
         } else {
             null
@@ -478,6 +486,18 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         content = if (hasExtraContent) {
             {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // 工具还在执行/等待返回时，先把参数亮出来，至少让人知道它在干嘛
+                    if (!tool.isExecuted && tool.input.isNotBlank()) {
+                        Text(
+                            text = toolInputSummary(tool, 300),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.shimmer(isLoading = loading),
+                        )
+                    }
                     if (tool.toolName == ToolNames.MEMORY &&
                         memoryAction in listOf(MemoryActions.CREATE, MemoryActions.EDIT)
                     ) {
@@ -1251,6 +1271,18 @@ private fun ToolDenyReasonDialog(
  * 从原始 tool.input 字符串中提取 JSON 字段值（即使 JSON 不完整也能工作）
  * 用于流式加载阶段预览工具参数
  */
+private fun toolInputSummary(tool: UIMessagePart.Tool, maxLength: Int = 160): String {
+    val fields = when {
+        tool.toolName.startsWith("env_exec") -> listOf("command")
+        tool.toolName.startsWith("env_") -> listOf("path", "job", "command", "target")
+        else -> listOf("command", "path", "file_path", "url", "query", "job", "name", "source", "destination")
+    }
+    val value = fields.firstNotNullOfOrNull { field ->
+        extractToolField(tool.input, field)
+    } ?: tool.input
+    return value.replace("\n", " ").trim().take(maxLength)
+}
+
 private fun extractToolField(rawInput: String, field: String): String? {
     // Match pattern: "field":"value" — works on incomplete JSON strings
     val match = Regex(""""${field}"\s*:\s*"([^"]*)""").find(rawInput) ?: return null
