@@ -72,11 +72,7 @@ private class ReasoningState(
     var expandState by mutableStateOf(ReasoningCardState.Collapsed)
     var duration by mutableStateOf(initialDuration)
 
-    /** 用户手动点开过：流式结束时不自动折叠，避免看得正起劲被收走 */
-    var manuallyExpanded by mutableStateOf(false)
-
     fun onExpandedChange(nextExpanded: Boolean, loading: Boolean) {
-        manuallyExpanded = nextExpanded
         expandState = if (loading) {
             if (nextExpanded) ReasoningCardState.Expanded else ReasoningCardState.Preview
         } else {
@@ -105,11 +101,11 @@ private fun rememberReasoningState(reasoning: UIMessagePart.Reasoning): Pair<Rea
                 state.expandState = ReasoningCardState.Preview
             scrollState.animateScrollTo(scrollState.maxValue)
         } else {
-            if (state.expandState.expanded) {
-                state.expandState = if (settings.displaySetting.autoCloseThinking && !state.manuallyExpanded)
-                    ReasoningCardState.Collapsed
-                else
-                    ReasoningCardState.Expanded
+            // 只收起流式期间自动展开的 Preview；用户手动点开的 Expanded 不动
+            if (state.expandState == ReasoningCardState.Preview &&
+                settings.displaySetting.autoCloseThinking
+            ) {
+                state.expandState = ReasoningCardState.Collapsed
             }
         }
     }
