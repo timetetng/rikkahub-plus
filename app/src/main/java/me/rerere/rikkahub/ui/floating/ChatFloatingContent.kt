@@ -70,7 +70,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.ArrowUp02
 import me.rerere.hugeicons.stroke.Cancel01
-import me.rerere.hugeicons.stroke.Fullscreen
+import me.rerere.hugeicons.stroke.FullScreen
 import me.rerere.hugeicons.stroke.Remove01
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Stop
@@ -279,7 +279,7 @@ private fun PanelHeader(
             )
         }
         IconButton(onClick = onOpenConversation) {
-            Icon(HugeIcons.Fullscreen, contentDescription = stringResource(R.string.floating_chat_open_conversation))
+            Icon(HugeIcons.FullScreen, contentDescription = stringResource(R.string.floating_chat_open_conversation))
         }
         IconButton(onClick = onCollapse) {
             Icon(HugeIcons.Remove01, contentDescription = stringResource(R.string.floating_chat_collapse))
