@@ -2064,8 +2064,10 @@ class ChatService(
         for (range in chosen) {
             val startRaw = state.messageRefs.byRef[range.startRef] ?: continue
             val endRaw = state.messageRefs.byRef[range.endRef] ?: continue
-            val startIndex = messages.indexOfFirst { it.id == startRaw }
-            val endIndex = messages.indexOfFirst { it.id == endRaw }
+            val startBase = me.rerere.rikkahub.acp.core.baseIdOf(startRaw)
+            val endBase = me.rerere.rikkahub.acp.core.baseIdOf(endRaw)
+            val startIndex = messages.indexOfFirst { it.id.toString() == startBase }
+            val endIndex = messages.indexOfFirst { it.id.toString() == endBase }
             if (startIndex < 0 || endIndex < startIndex) continue
             val chunk = messages.subList(startIndex, endIndex + 1)
             val summary = runCatching {
