@@ -363,14 +363,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             }
         }
 
-        else -> {
-            val summary = toolInputSummary(tool)
-            if (summary.isBlank()) {
-                stringResource(R.string.chat_message_tool_call_generic, tool.toolName)
-            } else {
-                "${tool.toolName}: $summary"
-            }
-        }
+        else -> stringResource(R.string.chat_message_tool_call_generic, tool.toolName)
     }
 
     // 判断是否有额外内容需要显示
