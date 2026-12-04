@@ -175,6 +175,21 @@
         android:value="androidx.startup"
         tools:node="remove" />
     </provider>
+
+    <!-- Phone Use：无障碍服务，用于读屏和操作其他应用 -->
+    <service
+      android:name=".phoneuse.PhoneUseAccessibilityService"
+      android:enabled="@bool/phone_use_supported"
+      android:exported="true"
+      android:label="@string/phone_use_accessibility_label"
+      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService" />
+      </intent-filter>
+      <meta-data
+        android:name="android.accessibilityservice"
+        android:resource="@xml/phone_use_accessibility" />
+    </service>
   </application>
 
 </manifest>

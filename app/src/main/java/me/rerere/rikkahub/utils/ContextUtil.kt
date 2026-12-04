@@ -257,3 +257,15 @@ fun Context.openUsageAccessSettings() {
         Log.e(TAG, "openUsageAccessSettings failed", it)
     }
 }
+
+/**
+ * Open Android's Accessibility settings page.
+ * Phone Use 需要在系统无障碍设置里手动开启服务。
+ */
+fun Context.openAccessibilitySettings() {
+    runCatching {
+        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure {
+        Log.e(TAG, "openAccessibilitySettings failed", it)
+    }
+}
