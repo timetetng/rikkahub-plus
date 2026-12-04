@@ -763,6 +763,8 @@ data class DisplaySetting(
     val skipCropImage: Boolean = true,
     val enableNotificationOnMessageGeneration: Boolean = true,
     val enableLiveUpdateNotification: Boolean = false,
+    /** 后台悬浮窗：切出去后显示会继续生成/可快速回复的会话 */
+    val enableFloatingChatWindow: Boolean = true,
     val codeBlockAutoWrap: Boolean = false,
     val codeBlockAutoCollapse: Boolean = false,
     val showLineNumbers: Boolean = false,

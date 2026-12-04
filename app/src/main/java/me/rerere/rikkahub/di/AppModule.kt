@@ -9,7 +9,8 @@ import me.rerere.rikkahub.data.ai.tools.LocalTools
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
-import me.rerere.rikkahub.ui.floating.FloatingChatController
+import me.rerere.rikkahub.service.ChatFloatingTracker
+import me.rerere.rikkahub.ui.floating.ChatFloatingWindows
 import me.rerere.rikkahub.service.ChatNotificationManager
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.EnvJobWatcher
@@ -77,13 +78,23 @@ val appModule = module {
         )
     }
 
-    // 轻量悬浮聊天：进程启动就开始监听前后台切换，ChatService 用到时再取
+    // 后台悬浮窗：ChatService 只在后台才用到，延迟创建
+    single {
+        ChatFloatingTracker(
+            appScope = get(),
+            lazyChatService = lazy { get() },
+            settingsStore = get(),
+        )
+    }
+
+    // 进程启动即开始监听前后台切换
     single(createdAtStart = true) {
-        FloatingChatController(
+        ChatFloatingWindows(
             context = get(),
             appScope = get(),
-            settingsStore = get(),
-            chatServiceProvider = { get<ChatService>() },
+            tracker = get(),
+            phoneUseManager = get(),
+            lazyChatService = lazy { get() },
         )
     }
 

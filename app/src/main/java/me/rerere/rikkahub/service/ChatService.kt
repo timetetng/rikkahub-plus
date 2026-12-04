@@ -394,6 +394,10 @@ class ChatService(
         return session.generationJob
     }
 
+    /** 这一轮是否正在生成，悬浮窗/通知用来决定发送时走插话还是新消息 */
+    fun isGenerating(conversationId: Uuid): Boolean =
+        sessions[conversationId]?.isGenerating == true
+
     fun getProcessingStatusFlow(conversationId: Uuid): StateFlow<String?> {
         val session = sessions[conversationId] ?: return MutableStateFlow(null)
         return session.processingStatus

@@ -1918,4 +1918,25 @@
   <string name="chat_message_tool_phone_use_open_app_name">Open app: %1$s</string>
   <string name="chat_message_tool_phone_use_list_apps">List apps</string>
   <string name="chat_message_tool_phone_use_wait">Wait %1$s seconds</string>
+
+  <string name="setting_page_preferences_notification_floating_window">Floating chat window</string>
+  <string name="setting_page_preferences_notification_floating_window_desc">Show a bubble when you leave the app while the AI is still replying; tap it to see progress, approve tool calls and quick reply</string>
+  <string name="setting_page_preferences_notification_overlay_permission">Grant overlay permission</string>
+  <string name="setting_page_preferences_notification_overlay_permission_desc">The floating window stays hidden without this permission</string>
+  <string name="floating_chat_open_conversation">Open conversation</string>
+  <string name="floating_chat_collapse">Collapse</string>
+  <string name="floating_chat_close">Close floating window</string>
+  <string name="floating_chat_ask_user">The AI has a question for you</string>
+  <string name="floating_chat_tool_request">Wants to call tool: %1$s</string>
+  <string name="floating_chat_answer">Answer</string>
+  <string name="floating_chat_reply_placeholder">Quick reply…</string>
+  <string name="floating_chat_reply_queued_placeholder">Your reply will be sent when this turn ends</string>
+  <string name="floating_chat_status_failed">Generation failed</string>
+  <string name="floating_chat_status_awaiting_answer">Waiting for your answer</string>
+  <string name="floating_chat_status_awaiting_approval">Waiting for tool call confirmation</string>
+  <string name="floating_chat_status_done">Reply finished</string>
+  <string name="floating_chat_status_idle">Idle</string>
+  <string name="chat_page_queue_pending_count">Queued · %1$d</string>
+  <string name="chat_page_queue_paused_count">Queue paused · %1$d</string>
+  <string name="chat_page_queue_resume">Resume sending</string>
 </resources>

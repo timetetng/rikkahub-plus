@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,7 +27,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -57,6 +62,18 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
     fun updateDisplaySetting(setting: DisplaySetting) {
         displaySetting = setting
         vm.updateSettings(settings.copy(displaySetting = setting))
+    }
+
+    val context = LocalContext.current
+    var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    LaunchedEffect(Unit) { canDrawOverlays = Settings.canDrawOverlays(context) }
+    fun requestOverlayPermission() {
+        context.startActivity(
+            Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}"),
+            )
+        )
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -145,6 +162,27 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                                     }
                                 )
                             },
+                        )
+                    }
+                    item(
+                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_floating_window)) },
+                        supportingContent = { Text(stringResource(R.string.setting_page_preferences_notification_floating_window_desc)) },
+                        trailingContent = {
+                            Switch(
+                                checked = displaySetting.enableFloatingChatWindow,
+                                onCheckedChange = {
+                                    if (it && !canDrawOverlays) requestOverlayPermission()
+                                    updateDisplaySetting(displaySetting.copy(enableFloatingChatWindow = it))
+                                }
+                            )
+                        },
+                    )
+                    if (displaySetting.enableFloatingChatWindow && !canDrawOverlays) {
+                        item(
+                            onClick = { requestOverlayPermission() },
+                            headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_overlay_permission)) },
+                            supportingContent = { Text(stringResource(R.string.setting_page_preferences_notification_overlay_permission_desc)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
                         )
                     }
                 }

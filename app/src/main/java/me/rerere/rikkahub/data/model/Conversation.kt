@@ -153,3 +153,7 @@ private fun UIMessagePart.fileUri(): Uri? = when (this) {
     is UIMessagePart.Audio -> url.takeIf { it.startsWith("file://") }?.toUri()
     else -> null
 }
+
+/** 等待用户审批的工具调用 */
+val Conversation.pendingToolCalls: List<UIMessagePart.Tool>
+    get() = currentMessages.flatMap { message -> message.getTools().filter { it.isPending } }
