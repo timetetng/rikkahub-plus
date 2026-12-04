@@ -807,6 +807,11 @@
   <string name="setting_display_page_quote_color_preview">*她站起身* "好久不见。"</string>
   <string name="setting_display_page_show_line_numbers_title">显示行号</string>
   <string name="setting_display_page_show_message_jumper_desc">在滚动聊天列表时，在右侧显示快速跳转按钮</string>
+  <string name="setting_display_page_fold_history_title">折叠历史消息</string>
+  <string name="setting_display_page_fold_history_desc">长会话只显示最近若干条消息，更早的消息点按钮展开，减少前端渲染压力</string>
+  <string name="setting_display_page_fold_history_count_title">默认显示条数</string>
+  <string name="setting_display_page_fold_history_count_desc">会话超过 30 条时生效，每次展开同样数量</string>
+  <string name="chat_fold_history_button">更早的 %1$d 条消息</string>
   <string name="setting_display_page_show_message_jumper_title">消息导航按钮</string>
   <string name="setting_display_page_show_model_name_desc">是否在聊天消息中显示模型名称</string>
   <string name="setting_display_page_show_model_name_title">显示模型名称</string>

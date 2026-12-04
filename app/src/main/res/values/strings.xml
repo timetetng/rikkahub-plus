@@ -812,6 +812,11 @@
   <string name="setting_display_page_quote_color_custom">Custom</string>
   <string name="setting_display_page_quote_color_preview">*She stood up* "It\'s so good to see you."</string>
   <string name="setting_display_page_show_message_jumper_desc">Display quick jump buttons on the right when scrolling the chat list</string>
+  <string name="setting_display_page_fold_history_title">Fold Older Messages</string>
+  <string name="setting_display_page_fold_history_desc">Only render recent messages in long chats; tap to expand older ones and reduce rendering load</string>
+  <string name="setting_display_page_fold_history_count_title">Messages Shown</string>
+  <string name="setting_display_page_fold_history_count_desc">Applies above 30 messages; each expand shows the same amount</string>
+  <string name="chat_fold_history_button">%1$d older messages</string>
   <string name="setting_display_page_show_message_jumper_title">Show Message Jumper</string>
   <string name="setting_display_page_show_model_name_desc">Whether to display model names in chat messages</string>
   <string name="setting_display_page_show_model_name_title">Show Model Name</string>

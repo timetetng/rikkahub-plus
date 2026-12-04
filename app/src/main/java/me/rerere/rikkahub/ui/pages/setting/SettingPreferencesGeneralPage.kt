@@ -135,6 +135,47 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                         )
                     }
                     item(
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_fold_history_title)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_fold_history_desc)) },
+                        trailingContent = {
+                            Switch(
+                                checked = displaySetting.foldHistoryEnabled,
+                                onCheckedChange = {
+                                    updateDisplaySetting(displaySetting.copy(foldHistoryEnabled = it))
+                                }
+                            )
+                        },
+                    )
+                    if (displaySetting.foldHistoryEnabled) {
+                        item(
+                            headlineContent = { Text(stringResource(R.string.setting_display_page_fold_history_count_title)) },
+                            supportingContent = { Text(stringResource(R.string.setting_display_page_fold_history_count_desc)) },
+                            trailingContent = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = {
+                                            updateDisplaySetting(
+                                                displaySetting.copy(
+                                                    foldHistoryRecentCount = (displaySetting.foldHistoryRecentCount - 5).coerceAtLeast(5)
+                                                )
+                                            )
+                                        }
+                                    ) { Text("−") }
+                                    Text(displaySetting.foldHistoryRecentCount.toString())
+                                    TextButton(
+                                        onClick = {
+                                            updateDisplaySetting(
+                                                displaySetting.copy(
+                                                    foldHistoryRecentCount = (displaySetting.foldHistoryRecentCount + 5).coerceAtMost(100)
+                                                )
+                                            )
+                                        }
+                                    ) { Text("+") }
+                                }
+                            },
+                        )
+                    }
+                    item(
                         headlineContent = { Text(stringResource(R.string.setting_display_page_enable_auto_scroll_title)) },
                         supportingContent = { Text(stringResource(R.string.setting_display_page_enable_auto_scroll_desc)) },
                         trailingContent = {

@@ -756,6 +756,8 @@ data class DisplaySetting(
     val updateCheckDisabledUntilEpochMillis: Long = 0L,
     val showMessageJumper: Boolean = true,
     val messageJumperOnLeft: Boolean = false,
+    val foldHistoryEnabled: Boolean = true,
+    val foldHistoryRecentCount: Int = 15,
     val fontSizeRatio: Float = 1.0f,
     val enableMessageGenerationHapticEffect: Boolean = false,
     val skipCropImage: Boolean = true,

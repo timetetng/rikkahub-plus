@@ -221,17 +221,50 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
     }
 
     val chatListState = rememberLazyListState()
-    LaunchedEffect(nodeId, conversation.messageNodes.size) {
+    var foldExpandedCount by rememberSaveable(conversation.id) { mutableIntStateOf(0) }
+    var pendingJumpIndex by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(nodeId, conversation.messageNodes.size, foldExpandedCount) {
         if (!vm.chatListInitialized && conversation.messageNodes.isNotEmpty()) {
+            val fold = computeHistoryFold(
+                nodeCount = conversation.messageNodes.size,
+                displaySetting = setting.displaySetting,
+                expandedCount = foldExpandedCount,
+            )
             if (nodeId != null) {
                 val index = conversation.messageNodes.indexOfFirst { it.id == nodeId }
                 if (index >= 0) {
-                    chatListState.scrollToItem(index)
+                    if (fold.showFoldItem && index < fold.visibleFrom) {
+                        foldExpandedCount = foldExpandedCount.coerceAtLeast(
+                            conversation.messageNodes.size - index - setting.displaySetting.foldHistoryRecentCount
+                        )
+                        return@LaunchedEffect
+                    }
+                    chatListState.scrollToItem(index - fold.visibleFrom + if (fold.showFoldItem) 1 else 0)
                 }
             } else {
                 chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
             }
             vm.chatListInitialized = true
+        }
+    }
+
+    LaunchedEffect(pendingJumpIndex, foldExpandedCount, conversation.messageNodes.size) {
+        val index = pendingJumpIndex ?: return@LaunchedEffect
+        val fold = computeHistoryFold(
+            nodeCount = conversation.messageNodes.size,
+            displaySetting = setting.displaySetting,
+            expandedCount = foldExpandedCount,
+        )
+        if (fold.showFoldItem && index < fold.visibleFrom) {
+            foldExpandedCount = foldExpandedCount.coerceAtLeast(
+                conversation.messageNodes.size - index - setting.displaySetting.foldHistoryRecentCount
+            )
+        } else {
+            chatListState.requestScrollToItem(
+                index - fold.visibleFrom + if (fold.showFoldItem) 1 else 0
+            )
+            pendingJumpIndex = null
         }
     }
 
@@ -296,6 +329,11 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
                     navController = navController,
                     vm = vm,
                     chatListState = chatListState,
+                    foldExpandedCount = foldExpandedCount,
+                    onFoldExpand = {
+                        foldExpandedCount += setting.displaySetting.foldHistoryRecentCount
+                    },
+                    onJumpRequest = { pendingJumpIndex = it },
                     enableWebSearch = enableWebSearch,
                     currentChatModel = currentChatModel,
                     bigScreen = true,
@@ -347,6 +385,11 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
                     navController = navController,
                     vm = vm,
                     chatListState = chatListState,
+                    foldExpandedCount = foldExpandedCount,
+                    onFoldExpand = {
+                        foldExpandedCount += setting.displaySetting.foldHistoryRecentCount
+                    },
+                    onJumpRequest = { pendingJumpIndex = it },
                     enableWebSearch = enableWebSearch,
                     currentChatModel = currentChatModel,
                     bigScreen = false,
@@ -371,6 +414,9 @@ private fun ChatPageContent(
     navController: Navigator,
     vm: ChatVM,
     chatListState: LazyListState,
+    foldExpandedCount: Int = 0,
+    onFoldExpand: () -> Unit = {},
+    onJumpRequest: (Int) -> Unit = {},
     enableWebSearch: Boolean,
     currentChatModel: Model?,
     errors: List<ChatError>,
@@ -720,6 +766,8 @@ private fun ChatPageContent(
                 previewMode = previewMode,
                 settings = setting,
                 hazeState = hazeState,
+                foldExpandedCount = foldExpandedCount,
+                onFoldExpand = onFoldExpand,
                 errors = errors,
                 onDismissError = onDismissError,
                 onClearAllErrors = onClearAllErrors,
@@ -770,9 +818,7 @@ private fun ChatPageContent(
                 },
                 onJumpToMessage = { index ->
                     previewMode = false
-                    scope.launch {
-                        chatListState.requestScrollToItem(index)
-                    }
+                    onJumpRequest(index)
                 },
                 onToolApproval = { toolCallId, approved, reason ->
                     vm.handleToolApproval(toolCallId, approved, reason)

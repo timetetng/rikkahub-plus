@@ -139,6 +139,8 @@ fun ChatList(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
+    foldExpandedCount: Int = 0,
+    onFoldExpand: () -> Unit = {},
 ) {
     AnimatedContent(
         targetState = previewMode,
@@ -182,6 +184,8 @@ fun ChatList(
                 onToolAnswer = onToolAnswer,
                 onToggleFavorite = onToggleFavorite,
                 onConversationSystemPromptChange = onConversationSystemPromptChange,
+                foldExpandedCount = foldExpandedCount,
+                onFoldExpand = onFoldExpand,
             )
         }
     }
@@ -213,6 +217,8 @@ private fun ChatListNormal(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
+    foldExpandedCount: Int = 0,
+    onFoldExpand: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
@@ -281,6 +287,20 @@ private fun ChatListNormal(
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
     val lastNodeId = conversation.messageNodes.lastOrNull()?.id
+    val displayNodes = conversation.messageNodes.filterNot { node ->
+        node.currentMessage.isSilentReply() ||
+            (loading && node.id == lastNodeId && node.currentMessage.isSilentReplyPrefix())
+    }
+    val historyFold = computeHistoryFold(
+        nodeCount = displayNodes.size,
+        displaySetting = settings.displaySetting,
+        expandedCount = foldExpandedCount,
+    )
+    val visibleNodes = if (historyFold.showFoldItem) {
+        displayNodes.subList(historyFold.visibleFrom, displayNodes.size)
+    } else {
+        displayNodes
+    }
 
     Box(
         modifier = Modifier
@@ -324,11 +344,24 @@ private fun ChatListNormal(
                     .hazeSource(state = hazeState)
                     .padding(top = innerPadding.calculateTopPadding()),
             ) {
+            if (historyFold.showFoldItem) {
+                item(key = "HistoryFoldItem") {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceColorAtElevation(2.dp),
+                        modifier = Modifier.clickable { onFoldExpand() },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chat_fold_history_button, historyFold.hiddenCount),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
             itemsIndexed(
-                items = conversation.messageNodes.filterNot { node ->
-                    node.currentMessage.isSilentReply() ||
-                        (loading && node.id == lastNodeId && node.currentMessage.isSilentReplyPrefix())
-                },
+                items = visibleNodes,
                 key = { index, item -> item.id },
             ) { index, node ->
                 Column {
