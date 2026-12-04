@@ -70,6 +70,14 @@ sealed interface GenerationChunk {
     data class Messages(
         val messages: List<UIMessage>
     ) : GenerationChunk
+
+    /**
+     * 可落库的检查点：模型调用结束 / 一批工具执行完时发出。
+     * 与 Messages 的区别是频率——Messages 每个流式片段都会发，Checkpoint 只在一轮结束后发。
+     */
+    data class Checkpoint(
+        val messages: List<UIMessage>
+    ) : GenerationChunk
 }
 
 class GenerationHandler(
@@ -311,6 +319,7 @@ class GenerationHandler(
         Log.i(TAG, "streamText: inject ${injected.size} queued message(s)")
         messages = messages + injected
         emit(GenerationChunk.Messages(messages))
+        emit(GenerationChunk.Checkpoint(messages))
         true
     }
 
@@ -400,6 +409,7 @@ class GenerationHandler(
                         .toLocalDateTime(TimeZone.currentSystemDefault())
                 )
                 emit(GenerationChunk.Messages(messages))
+                emit(GenerationChunk.Checkpoint(messages))
 
                 val tools = messages.last().getTools().filter { !it.isExecuted }
                 if (tools.isEmpty()) {
@@ -454,6 +464,7 @@ class GenerationHandler(
                     }
                     messages = messages.dropLast(1) + lastMessage.copy(parts = updatedParts)
                     emit(GenerationChunk.Messages(messages))
+                    emit(GenerationChunk.Checkpoint(messages))
                 }
 
                 // 3. Guardrail: same tool called N+ times in one batch → break
@@ -529,19 +540,17 @@ class GenerationHandler(
                 } else part
             }
             messages = messages.dropLast(1) + lastMessage.copy(parts = updatedParts)
-            emit(
-                GenerationChunk.Messages(
-                    messages.transforms(
-                        transformers = outputTransformers,
-                        context = context,
-                        model = model,
-                        assistant = assistant,
-                        settings = settings,
-                        conversationId = conversationId,
-                        workspaceCwd = workspaceCwd,
-                    )
-                )
+            val displayMessages = messages.transforms(
+                transformers = outputTransformers,
+                context = context,
+                model = model,
+                assistant = assistant,
+                settings = settings,
+                conversationId = conversationId,
+                workspaceCwd = workspaceCwd,
             )
+            emit(GenerationChunk.Messages(displayMessages))
+            emit(GenerationChunk.Checkpoint(displayMessages))
         }
 
     }.flowOn(Dispatchers.IO)

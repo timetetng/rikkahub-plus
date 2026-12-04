@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -244,6 +245,25 @@ class ChatService(
 
     /** 追加插话队列：按会话分开，顺序 = 用户提交顺序 */
     private val interjectionQueues = ConcurrentHashMap<Uuid, MutableList<QueuedInterjection>>()
+
+    /**
+     * 生成检查点写库队列。
+     * 生成过程中每个模型调用、每批工具执行结束都会发 Checkpoint；这里合并短时间内的多次信号，
+     * 在 IO 线程按会话增量写库（只 upsert 尾部节点），不阻塞流式输出。
+     */
+    private val pendingCheckpoints = java.util.concurrent.ConcurrentHashMap.newKeySet<Uuid>()
+    private val checkpointSignal = Channel<Unit>(Channel.CONFLATED)
+    private val checkpointWorker = appScope.launch(Dispatchers.IO) {
+        for (unused in checkpointSignal) {
+            delay(150)
+            val ids = pendingCheckpoints.toList()
+            pendingCheckpoints.removeAll(ids.toSet())
+            ids.forEach { id ->
+                runCatching { persistCheckpointNow(id) }
+                    .onFailure { Log.e(TAG, "persistCheckpoint failed: $id", it) }
+            }
+        }
+    }
     private val _interjectionsFlow = MutableStateFlow<Map<Uuid, List<QueuedInterjection>>>(emptyMap())
 
     /** UI 用：各会话当前排队中的插话 */
@@ -1421,6 +1441,8 @@ class ChatService(
                     updateAt = Instant.now()
                 )
                 updateConversation(conversationId, updatedConversation)
+                // 生成收尾的 reasoning 状态也要落库（成功时随后还有全量保存，失败/取消时靠这次）
+                enqueueCheckpoint(conversationId)
 
                 // 生成结束：取消 Live Update 通知，后台时发送完成通知
                 appEventBus.emit(
@@ -1453,6 +1475,14 @@ class ChatService(
                             )
                         }
                     }
+                    is GenerationChunk.Checkpoint -> {
+                        // 一轮（模型调用 / 工具批）已结束：更新内存后落一次检查点
+                        val visibleMessages = chunk.messages.filterNot { it.id == ENVJOB_TAIL_NOTICE_ID }
+                        val updatedConversation = getConversationFlow(conversationId).value
+                            .updateCurrentMessages(visibleMessages)
+                        updateConversation(conversationId, updatedConversation)
+                        enqueueCheckpoint(conversationId)
+                    }
                 }
             }
         }.onFailure {
@@ -1461,6 +1491,9 @@ class ChatService(
 
             // 取消前台服务
             stopGenerationForeground()
+
+            // 把内存里已有的步骤落库，避免进程退出后整轮丢失
+            enqueueCheckpoint(conversationId)
 
             it.printStackTrace()
             addError(it, conversationId, title = context.getString(R.string.error_title_generation))
@@ -1817,6 +1850,7 @@ class ChatService(
                     result = text
                     onChunk?.invoke(text, lastMsg?.parts)
                 }
+                is GenerationChunk.Checkpoint -> Unit
             }
         }
 
@@ -2104,6 +2138,19 @@ class ChatService(
     }
 
     // ---- 对话状态更新 ----
+
+    private fun enqueueCheckpoint(conversationId: Uuid) {
+        pendingCheckpoints.add(conversationId)
+        checkpointSignal.trySend(Unit)
+    }
+
+    /** 增量落库：只写尾部节点 + 会话行，避免长会话全量重写。 */
+    private suspend fun persistCheckpointNow(conversationId: Uuid) {
+        val conversation = sessions[conversationId]?.state?.value ?: return
+        if (conversation.messageNodes.isEmpty()) return
+        if (!conversationRepo.existsConversationById(conversationId)) return
+        conversationRepo.persistCheckpoint(conversation)
+    }
 
     private fun updateConversation(conversationId: Uuid, conversation: Conversation) {
         if (conversation.id != conversationId) return

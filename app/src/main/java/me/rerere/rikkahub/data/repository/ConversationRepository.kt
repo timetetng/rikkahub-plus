@@ -290,6 +290,32 @@ class ConversationRepository(
         messageFtsManager.indexConversation(conversation)
     }
 
+    /**
+     * 生成过程中的检查点写库：只 upsert 尾部若干个节点 + 会话行。
+     * 生成是追加式的（新节点只能加在尾部，变化的也只有最后一条 assistant），
+     * 所以不需要像 updateConversation 那样全量 delete + insert；
+     * 编辑/分支/删除等结构性变更仍走全量保存。
+     */
+    suspend fun persistCheckpoint(conversation: Conversation, tailCount: Int = 2) {
+        val nodes = conversation.messageNodes
+        if (nodes.isEmpty()) return
+        val start = (nodes.size - tailCount).coerceAtLeast(0)
+        val entities = nodes.mapIndexedNotNull { index, node ->
+            if (index < start) return@mapIndexedNotNull null
+            MessageNodeEntity(
+                id = node.id.toString(),
+                conversationId = conversation.id.toString(),
+                nodeIndex = index,
+                messages = JsonInstant.encodeToString(node.messages),
+                selectIndex = node.selectIndex,
+            )
+        }
+        database.withTransaction {
+            conversationDAO.update(conversationToConversationEntity(conversation))
+            messageNodeDAO.insertAll(entities)
+        }
+    }
+
     suspend fun deleteConversation(conversation: Conversation) {
         // 获取完整的 Conversation（包含 messageNodes）以正确清理文件
         val fullConversation = if (conversation.messageNodes.isEmpty()) {
