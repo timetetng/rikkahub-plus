@@ -995,20 +995,22 @@ private fun ChainOfThoughtScope.AskUserToolStep(
         runCatching {
             arguments.jsonObject["questions"]?.jsonArray?.map { q ->
                 val obj = q.jsonObject
+                val options = obj["options"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
                 AskUserQuestion(
                     id = obj["id"]?.jsonPrimitive?.contentOrNull ?: "",
                     question = obj["question"]?.jsonPrimitive?.contentOrNull ?: "",
-                    options = obj["options"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList(),
-                    selectionType = obj["selection_type"]?.jsonPrimitive?.contentOrNull ?: "text"
+                    options = options,
+                    selectionType = obj["selection_type"]?.jsonPrimitive?.contentOrNull
+                        ?: if (options.isNotEmpty()) "multi" else "text"
                 )
             } ?: emptyList()
         }.getOrElse { emptyList() }
     }
 
-    // Track answers for text/single questions
+    // 自由输入框，独立于选项：点选项不会填充到这里
     val answers = remember { mutableStateMapOf<String, String>() }
-    // Track selected options for multi questions
-    val multiAnswers = remember { mutableStateMapOf<String, Set<String>>() }
+    // 选项勾选：single 最多一个，multi 任意多个
+    val selectedOptions = remember { mutableStateMapOf<String, Set<String>>() }
 
     val firstQuestion = questions.firstOrNull()?.question ?: "..."
 
@@ -1056,104 +1058,57 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                         )
 
                         if (isPending && onToolAnswer != null) {
-                            when (q.selectionType) {
-                                "single" -> {
-                                    // Single select: chips are quick-fill, free text is always available
-                                    if (q.options.isNotEmpty()) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            q.options.forEach { option ->
-                                                FilterChip(
-                                                    selected = answers[q.id] == option,
-                                                    onClick = { answers[q.id] = option },
-                                                    label = {
-                                                        Text(
-                                                            text = option,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                        )
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                "multi" -> {
-                                    // Multi select: chips only, multiple can be selected
-                                    if (q.options.isNotEmpty()) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            q.options.forEach { option ->
-                                                val selectedSet = multiAnswers[q.id] ?: emptySet()
-                                                FilterChip(
-                                                    selected = selectedSet.contains(option),
-                                                    onClick = {
-                                                        val current = selectedSet.toMutableSet()
-                                                        if (current.contains(option)) current.remove(option)
-                                                        else current.add(option)
-                                                        multiAnswers[q.id] = current
-                                                    },
-                                                    label = {
-                                                        Text(
-                                                            text = option,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                        )
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                else -> {
-                                    // Text (default): optional option chips + free text input
-                                    if (q.options.isNotEmpty()) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            q.options.forEach { option ->
-                                                FilterChip(
-                                                    selected = answers[q.id] == option,
-                                                    onClick = { answers[q.id] = option },
-                                                    label = {
-                                                        Text(
-                                                            text = option,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                        )
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    // Free text input
-                                    OutlinedTextField(
-                                        value = answers[q.id] ?: "",
-                                        onValueChange = { answers[q.id] = it },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textStyle = MaterialTheme.typography.bodySmall,
-                                        singleLine = false,
-                                        minLines = 1,
-                                        maxLines = 3,
-                                    )
-                                }
-                            }
-
-                            // Free-form input is always available for single/multi; text mode has its own field.
                             if (q.selectionType == "single" || q.selectionType == "multi") {
-                                OutlinedTextField(
-                                    value = answers[q.id] ?: "",
-                                    onValueChange = { answers[q.id] = it },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textStyle = MaterialTheme.typography.bodySmall,
-                                    singleLine = false,
-                                    minLines = 1,
-                                    maxLines = 3,
-                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    q.options.forEachIndexed { index, option ->
+                                        val selectedSet = selectedOptions[q.id] ?: emptySet()
+                                        FilterChip(
+                                            selected = selectedSet.contains(option),
+                                            onClick = {
+                                                val current = selectedSet.toMutableSet()
+                                                if (q.selectionType == "single") {
+                                                    if (current.contains(option)) current.clear()
+                                                    else {
+                                                        current.clear()
+                                                        current.add(option)
+                                                    }
+                                                } else {
+                                                    if (current.contains(option)) current.remove(option)
+                                                    else current.add(option)
+                                                }
+                                                selectedOptions[q.id] = current
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "${index + 1}、$option",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
                             }
+
+                            // 独立的自定义输入框（第 n+1 项），点选项不会填充这里。
+                            OutlinedTextField(
+                                value = answers[q.id] ?: "",
+                                onValueChange = { answers[q.id] = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                textStyle = MaterialTheme.typography.bodySmall,
+                                singleLine = false,
+                                minLines = 1,
+                                maxLines = 3,
+                                placeholder = {
+                                    Text(
+                                        text = if (q.options.isEmpty()) "自定义回答"
+                                        else "${q.options.size + 1}、其他（自定义）",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                },
+                            )
                         } else if (isAnswered) {
                             // Show the user's answer
                             val answeredState = tool.approvalState as ToolApprovalState.Answered
@@ -1179,15 +1134,17 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                             val answerPayload = buildJsonObject {
                                 put("answers", buildJsonObject {
                                     questions.forEach { q ->
-                                        when (q.selectionType) {
-                                            "multi" -> {
-                                                val selected = multiAnswers[q.id]?.toList() ?: emptyList()
-                                                val free = answers[q.id]?.trim().orEmpty()
+                                        val free = answers[q.id]?.trim().orEmpty()
+                                        val selected = selectedOptions[q.id]?.toList() ?: emptyList()
+                                        val value = when (q.selectionType) {
+                                            "single" -> if (free.isNotEmpty()) free else selected.firstOrNull().orEmpty()
+                                            "text" -> free
+                                            else -> {
                                                 val merged = if (free.isNotEmpty() && free !in selected) selected + free else selected
-                                                put(q.id, JsonPrimitive(merged.joinToString("、")))
+                                                merged.joinToString("、")
                                             }
-                                            else -> put(q.id, JsonPrimitive(answers[q.id] ?: ""))
                                         }
+                                        put(q.id, JsonPrimitive(value))
                                     }
                                 })
                             }
@@ -1195,8 +1152,8 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                         },
                         enabled = questions.all { q ->
                             when (q.selectionType) {
-                                "multi" -> !multiAnswers[q.id].isNullOrEmpty() || !answers[q.id].isNullOrBlank()
-                                else -> !answers[q.id].isNullOrBlank()
+                                "text" -> !answers[q.id].isNullOrBlank()
+                                else -> !selectedOptions[q.id].isNullOrEmpty() || !answers[q.id].isNullOrBlank()
                             }
                         },
                         modifier = Modifier.align(Alignment.End),

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.files
 import android.content.Context
 import android.util.Log
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -13,6 +14,43 @@ class SkillManager(
 ) {
     companion object {
         private const val TAG = "SkillManager"
+        private const val BUNDLED_MARKER = ".bundled-skills-v1"
+        private val BUNDLED_SKILLS = listOf("grill-me", "make-a-skill")
+        private val bundledReady = AtomicBoolean(false)
+    }
+
+    /**
+     * 首次启动时把 APK 内置技能释放到 skills 目录。
+     * 只做一次（写 marker），之后用户删除或修改都以磁盘为准；默认不启用。
+     */
+    fun ensureBundledSkills() {
+        if (!bundledReady.compareAndSet(false, true)) return
+        val root = getSkillsDir()
+        val marker = root.resolve(BUNDLED_MARKER)
+        if (marker.exists()) return
+        runCatching {
+            for (name in BUNDLED_SKILLS) {
+                val target = root.resolve(name)
+                if (target.exists()) continue
+                copyAssetDir("skills/$name", target)
+            }
+            marker.writeText("ok")
+        }.onFailure { Log.w(TAG, "ensureBundledSkills failed", it) }
+    }
+
+    private fun copyAssetDir(assetPath: String, target: File) {
+        val children = context.assets.list(assetPath).orEmpty()
+        if (children.isEmpty()) {
+            target.parentFile?.mkdirs()
+            context.assets.open(assetPath).use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+        } else {
+            target.mkdirs()
+            for (child in children) {
+                copyAssetDir("$assetPath/$child", File(target, child))
+            }
+        }
     }
 
     fun getSkillsDir(): File {
@@ -33,6 +71,7 @@ class SkillManager(
     }
 
     fun listSkills(): List<SkillMetadata> {
+        ensureBundledSkills()
         val skillsDir = getSkillsDir()
         return skillsDir.listFiles()
             ?.filter { it.isDirectory }

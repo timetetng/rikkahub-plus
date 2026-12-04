@@ -471,6 +471,8 @@ private fun ChatPageContent(
                 savedTokens = savedTokens,
                 estimated = realContextTokens == null,
                 onClick = { showCompressionPanel = true },
+                // 与左右 ToggleSurface 的 40dp 按钮对齐：8dp 内边距 + 2dp 行间距
+                modifier = Modifier.padding(start = 10.dp),
             )
         }
     } else null

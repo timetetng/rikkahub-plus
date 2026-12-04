@@ -12,7 +12,8 @@ internal fun buildAskUserTool(): Tool = Tool(
     description = """
         Ask the user one or more questions when you need clarification, additional information, or confirmation.
         Each question can optionally provide a list of suggested options for the user to choose from.
-        The user may select an option or provide their own free-text answer for each question.
+        Options are multi-select by default; set selection_type="single" only when the choices are strictly mutually exclusive.
+        The user can always type a custom answer; selecting options never overwrites that free-text field.
         The answers will be returned as a JSON object mapping question IDs to the user's responses.
     """.trimIndent().replace("\n", " "),
     parameters = {
@@ -54,7 +55,7 @@ internal fun buildAskUserTool(): Tool = Tool(
                                 )
                                 put(
                                     "description",
-                                    "Answer type: text (free text input, default), single (select exactly one option), multi (select one or more options)"
+                                    "Defaults to multi when options are present. Use single only for strictly mutually exclusive choices; text for free-form only."
                                 )
                             })
                         })
