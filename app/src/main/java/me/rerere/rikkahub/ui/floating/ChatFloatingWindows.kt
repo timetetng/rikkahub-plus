@@ -51,12 +51,14 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.conversationIntent
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.GenerationPhase
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.generationPhase
 import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import kotlin.uuid.Uuid
 
@@ -73,6 +75,7 @@ class ChatFloatingWindows(
     private val context: Application,
     private val appScope: AppScope,
     private val tracker: ChatFloatingTracker,
+    private val settingsStore: SettingsStore,
     private val phoneUseManager: PhoneUseManager,
     lazyChatService: Lazy<ChatService>,
 ) {
@@ -222,6 +225,7 @@ class ChatFloatingWindows(
     @Composable
     private fun WindowContent(content: @Composable (FloatingChatUiState) -> Unit) {
         val state by uiState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
+        val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
         // 悬浮窗只在应用退到后台时显示，这时 Activity 上的常亮标志已经失效，Phone Use 操作别的应用时屏幕会按时熄灭。
         // 生成期间改由显示着的悬浮窗保持亮屏。隐藏的窗口是 GONE，它的标志不起作用；手动按电源键锁屏不受影响
         val view = LocalView.current
@@ -231,7 +235,10 @@ class ChatFloatingWindows(
             onDispose { view.keepScreenOn = false }
         }
         RikkahubTheme {
-            CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+            CompositionLocalProvider(
+                LocalUriHandler provides uriHandler,
+                LocalSettings provides settings,
+            ) {
                 state?.let { content(it) }
             }
         }
