@@ -50,7 +50,6 @@ import me.rerere.bettertext.markdown.TableCell
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Image02
-import me.rerere.rikkahub.ui.components.table.DataTable
 import kotlin.math.max
 import me.rerere.bettertext.markdown.Markdown as BetterMarkdown
 
@@ -256,7 +255,7 @@ object MaterialMarkdownDefaults {
                 }
             }
         }
-        DataTable(
+        MaterialDataTable(
             headers = headers,
             rows = rows,
             modifier = modifier,
