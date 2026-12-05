@@ -127,13 +127,15 @@ fun ChatFloatingBubble(state: FloatingChatUiState, onClick: () -> Unit) {
             modifier = Modifier
                 .size(52.dp)
                 .clip(CircleShape)
+                .background(colors.primary)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Image(
-                painter = painterResource(R.mipmap.ic_launcher),
+            Icon(
+                painter = painterResource(R.drawable.small_icon),
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                tint = colors.onPrimary,
+                modifier = Modifier.fillMaxSize(0.62f),
             )
         }
         when {
