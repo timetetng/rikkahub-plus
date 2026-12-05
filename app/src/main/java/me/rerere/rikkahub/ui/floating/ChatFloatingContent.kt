@@ -82,7 +82,7 @@ import me.rerere.rikkahub.data.ai.tools.local.PHONE_USE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.phoneUseActionOf
 import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.service.ChatError
-import me.rerere.rikkahub.ui.components.richtext.MarkdownNew
+import me.rerere.rikkahub.ui.components.richtext.MaterialMarkdown
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -309,9 +309,10 @@ private fun MessagePreview(text: String, isReasoning: Boolean, generating: Boole
             MaterialTheme.colorScheme.onSurface
         },
     ) {
-        MarkdownNew(
+        MaterialMarkdown(
             content = text,
             style = MaterialTheme.typography.bodyMedium,
+            streaming = generating,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 200.dp)

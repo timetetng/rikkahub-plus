@@ -1,4 +1,5 @@
 [versions]
+bettertext = "v0.1.6"
 agp = "9.3.1"
 barcodeScanning = "17.3.0"
 cameraCore = "1.6.1"
@@ -187,6 +188,9 @@ slf4j-android = { module = "uk.uuid.slf4j:slf4j-android", version = "2.0.17-0" }
 sqlite-android = { module = "com.github.rikkahub:sqlite-android", version.ref = "sqlite-android" }
 termux-terminal-view = { module = "com.termux.termux-app:terminal-view", version.ref = "termux" }
 guava-listenablefuture = { module = "com.google.guava:listenablefuture", version = "9999.0-empty-to-avoid-conflict-with-guava" }
+bettertext-bom = { module = "com.github.re-ovo.bettertext:bom", version.ref = "bettertext" }
+bettertext-text = { module = "com.github.re-ovo.bettertext:text" }
+bettertext-markdown = { module = "com.github.re-ovo.bettertext:markdown" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

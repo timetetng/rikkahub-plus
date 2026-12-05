@@ -251,6 +251,11 @@ dependencies {
     implementation(libs.huge.icons)
     // image viewer
     implementation(libs.image.viewer)
+
+    // BetterText Markdown（悬浮窗等拿不到导航/Activity 的地方用）
+    implementation(platform(libs.bettertext.bom))
+    implementation(libs.bettertext.text)
+    implementation(libs.bettertext.markdown)
     // JLatexMath
     // https://github.com/rikkahub/jlatexmath-android
     implementation(libs.jlatexmath)
