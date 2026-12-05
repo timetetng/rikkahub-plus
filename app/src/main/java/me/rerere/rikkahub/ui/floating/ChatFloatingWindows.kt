@@ -31,6 +31,7 @@ import com.petterp.floatingx.core.layout.FxAdsorb
 import com.petterp.floatingx.core.layout.FxGravity
 import com.petterp.floatingx.core.storage.FxSpStorage
 import com.petterp.floatingx.system.container.FxWindowContainer
+import com.dokar.sonner.rememberToasterState
 import com.petterp.floatingx.system.permission.FxPermission
 import com.petterp.floatingx.system.permission.FxPermissionStrategy
 import com.petterp.floatingx.system.systemHost
@@ -58,7 +59,10 @@ import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import kotlin.uuid.Uuid
 
@@ -226,6 +230,8 @@ class ChatFloatingWindows(
     private fun WindowContent(content: @Composable (FloatingChatUiState) -> Unit) {
         val state by uiState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
         val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+        val navController = remember { Navigator(mutableListOf()) }
+        val toaster = rememberToasterState()
         // 悬浮窗只在应用退到后台时显示，这时 Activity 上的常亮标志已经失效，Phone Use 操作别的应用时屏幕会按时熄灭。
         // 生成期间改由显示着的悬浮窗保持亮屏。隐藏的窗口是 GONE，它的标志不起作用；手动按电源键锁屏不受影响
         val view = LocalView.current
@@ -238,6 +244,8 @@ class ChatFloatingWindows(
             CompositionLocalProvider(
                 LocalUriHandler provides uriHandler,
                 LocalSettings provides settings,
+                LocalNavController provides navController,
+                LocalToaster provides toaster,
             ) {
                 state?.let { content(it) }
             }
