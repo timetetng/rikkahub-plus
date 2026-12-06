@@ -110,6 +110,8 @@ class GenerationHandler(
         // 追加插话队列的取用口：每个 step 边界（上一轮输出结束 / 一批工具执行完）调用一次。
         // 返回非空则把消息追加到 messages 末尾并推给 UI，模型在下一 step 就能看到。
         interjectionProvider: (suspend () -> List<UIMessage>)? = null,
+        // 生成中到达的后台任务结果：下个 step 边界追加；隐藏 id，不落库、不在 UI 显示
+        jobNoticeProvider: (suspend () -> List<UIMessage>)? = null,
         // 只发给模型的上下文提醒（不落库、不在 UI 显示）
         contextNudge: String? = null,
     ): Flow<GenerationChunk> = flow {
@@ -314,9 +316,9 @@ class GenerationHandler(
 
     // 追加插话：把队列里的消息追加到 messages 末尾并推给 UI。返回 true 表示注入成功
     val injectQueuedMessages: suspend () -> Boolean = inject@{
-        val injected = interjectionProvider?.invoke().orEmpty()
+        val injected = interjectionProvider?.invoke().orEmpty() + jobNoticeProvider?.invoke().orEmpty()
         if (injected.isEmpty()) return@inject false
-        Log.i(TAG, "streamText: inject ${injected.size} queued message(s)")
+        Log.i(TAG, "streamText: inject ${injected.size} queued/notice message(s)")
         messages = messages + injected
         emit(GenerationChunk.Messages(messages))
         emit(GenerationChunk.Checkpoint(messages))
@@ -1068,7 +1070,12 @@ private fun addToolResult(
 ) {
     result.onSuccess { executedTools.add(it) }
         .onFailure {
-            it.printStackTrace()
+            // 完整堆栈只进 logcat；模型上下文里只留「错因 + 可执行提示」，
+            // 否则一条失败就是几十行 vm 内部帧，既脏上下文又帮不上定位。
+            android.util.Log.w(TAG, "tool ${tool.toolName} failed: ${it.message}", it)
+            val detail = it.message?.trim().orEmpty()
+                .ifBlank { it.javaClass.simpleName }
+                .take(2000)
             executedTools.add(
                 tool.copy(
                     output = listOf(
@@ -1077,10 +1084,7 @@ private fun addToolResult(
                                 buildJsonObject {
                                     put(
                                         "error",
-                                        JsonPrimitive(buildString {
-                                            append("[${it.javaClass.name}] ${it.message}")
-                                            append("\n${it.stackTraceToString()}")
-                                        })
+                                        JsonPrimitive("[${it.javaClass.simpleName}] $detail")
                                     )
                                 }
                             )

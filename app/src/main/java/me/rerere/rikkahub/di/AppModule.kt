@@ -105,8 +105,8 @@ val appModule = module {
         EnvJobWatcher(
             context = get(),
             appScope = get(),
-            notifier = { conversationId, report ->
-                get<ChatService>().notifyBackgroundJob(conversationId, report)
+            notifier = { conversationId, reports ->
+                get<ChatService>().notifyBackgroundJob(conversationId, reports)
             },
         )
     }

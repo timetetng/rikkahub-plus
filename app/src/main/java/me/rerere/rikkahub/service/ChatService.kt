@@ -242,6 +242,9 @@ class ChatService(
      * 那一次生成被打断、报成"生成失败"。串行化之后一次只走一个。
      */
     private val injectionLocks = ConcurrentHashMap<Uuid, Mutex>()
+
+    /** 生成中到达的后台任务结果：下个 step 边界注入给模型（隐藏消息 id，不落库、不显示）。 */
+    private val jobNoticeQueues = ConcurrentHashMap<Uuid, MutableList<UIMessage>>()
     private val _sessionsVersion = MutableStateFlow(0L)
 
     /** 追加插话队列：按会话分开，顺序 = 用户提交顺序 */
@@ -491,6 +494,32 @@ class ChatService(
         return list.map { UIMessage(role = MessageRole.USER, parts = it.parts) }
     }
 
+    private fun enqueueJobNotices(conversationId: Uuid, reports: List<EnvJobWatcher.JobReport>) {
+        val body = reports.joinToString("\n") { r ->
+            val state = if (r.interim) "仍在跑" else "已结束"
+            val exit = if (r.exitCode.isNotBlank()) "，exit=${r.exitCode}" else ""
+            buildString {
+                append("· ").append(r.jobName).append("（").append(r.target).append("）")
+                append(state).append(exit).append("，用时 ").append(r.elapsedSec).append("s")
+                if (!r.interim && r.logTail.isNotBlank()) {
+                    append("\n日志（尾部）：\n").append(r.logTail.take(1500))
+                }
+            }
+        }
+        val msg = UIMessage(
+            id = ENVJOB_TAIL_NOTICE_ID,
+            role = MessageRole.USER,
+            parts = listOf(UIMessagePart.Text("（后台任务回传；生成中直接注入，不走卡片）\n$body")),
+        )
+        val list = jobNoticeQueues.getOrPut(conversationId) { mutableListOf() }
+        synchronized(list) { list.add(msg) }
+    }
+
+    private fun drainJobNotices(conversationId: Uuid): List<UIMessage> {
+        val list = jobNoticeQueues.remove(conversationId) ?: return emptyList()
+        return synchronized(list) { list.toList() }
+    }
+
     /** 用户手动中断后，把还在排队的消息直接发出去（等于「别等下一步了，现在就插」） */
     private fun flushInterjections(conversationId: Uuid) {
         val list = interjectionQueues.remove(conversationId)
@@ -635,7 +664,7 @@ class ChatService(
     }
 
     /**
-     * 后台任务结果回传：插一条带工具卡片的助手消息，可选让模型接着说一句。
+     * 后台任务结果回传（批量）：一条消息装多张工具卡片，可选让模型接着说一句。
      *
      * 两个必须守住的点：
      *  1. **绝不打断正在跑的那一轮**。ConversationSession.setJob() 第一件事就是
@@ -644,16 +673,19 @@ class ChatService(
      *  2. **用工具卡片而不是纯文本**：消息里放一个 UIMessagePart.Tool，UI 会走
      *     ChatMessageToolStep 渲染成可折叠的步骤，日志默认收着，不刷屏。
      */
-    fun notifyBackgroundJob(conversationId: Uuid, report: EnvJobWatcher.JobReport) {
-        if (report.jobName.isBlank()) return
+    fun notifyBackgroundJob(conversationId: Uuid, reports: List<EnvJobWatcher.JobReport>) {
+        val valid = reports.filter { it.jobName.isNotBlank() }
+        if (valid.isEmpty()) return
         val session = getOrCreateSession(conversationId)
         val lock = injectionLocks.getOrPut(conversationId) { Mutex() }
 
         appScope.launch {
           lock.withLock {
-            // 等这一轮彻底跑完。job 结束时会自动把 _generationJob 置空，所以这个循环能退出。
-            while (session.isGenerating) {
-                delay(500)
+            // 正在生成：直接塞进「下个 step 边界」的注入队列，让当前这一轮马上看到；
+            // 不等待、不插卡片、不另起一轮。生成结束后才走下面的卡片路径。
+            if (session.isGenerating) {
+                enqueueJobNotices(conversationId, valid)
+                return@withLock
             }
 
             val job = appScope.launch {
@@ -662,29 +694,36 @@ class ChatService(
                         initializeConversation(conversationId)
                     }
                     val current = session.state.value
-                    val summary = buildJsonObject {
-                        put("job", report.jobName)
-                        put("target", report.target)
-                        if (report.exitCode.isNotBlank()) put("exit", report.exitCode)
-                        put("elapsed", "${report.elapsedSec}s")
-                        if (report.exitCode.isBlank()) put("status", "still running")
+                    val now = System.currentTimeMillis()
+                    // 一批任务 → 一条消息、多张卡片；不再一个任务一条消息地刷屏
+                    val parts = valid.mapIndexed { idx, report ->
+                        val summary = buildJsonObject {
+                            put("job", report.jobName)
+                            put("target", report.target)
+                            if (report.exitCode.isNotBlank()) put("exit", report.exitCode)
+                            put("elapsed", "${report.elapsedSec}s")
+                            if (report.interim) put("status", "still running (interim)")
+                            else if (report.exitCode.isBlank()) put("status", "finished")
+                        }
+                        UIMessagePart.Tool(
+                            toolCallId = "bgjob-${report.jobName}-$now-$idx",
+                            toolName = "env_bg",
+                            input = summary.toString(),
+                            output = listOf(UIMessagePart.Text(report.logTail)),
+                        )
                     }
-                    val part = UIMessagePart.Tool(
-                        toolCallId = "bgjob-${report.jobName}-${System.currentTimeMillis()}",
-                        toolName = "env_bg",
-                        input = summary.toString(),
-                        output = listOf(UIMessagePart.Text(report.logTail)),
-                    )
                     val node = UIMessage(
                         role = MessageRole.ASSISTANT,
-                        parts = listOf(part),
+                        parts = parts,
                     ).toMessageNode()
                     saveConversation(conversationId, current.copy(messageNodes = current.messageNodes + node))
-                    if (report.autoReply) {
+                    // 一批里只要有一个任务要求回复，就只触发一次；quiet / 中间报告不触发
+                    if (valid.any { it.autoReply }) {
                         finishInterruptedPendingTools(conversationId)
                         // 卡片消息（assistant + tool part）转换后，列表末尾是一条 tool_result，
                         // 网关不认这种结尾，直接 400。补一条只发给模型、不落库的 user 消息收尾，
                         // 会话里看不到它，UI 上不会多出东西。
+                        val names = valid.filter { !it.interim }.joinToString("、") { it.jobName }
                         handleMessageComplete(
                             conversationId,
                             extraMessages = listOf(
@@ -693,7 +732,7 @@ class ChatService(
                                     role = MessageRole.USER,
                                     parts = listOf(
                                         UIMessagePart.Text(
-                                            "（后台任务 ${report.jobName} 已结束，日志见上方卡片）"
+                                            "（后台任务 $names 已结束，日志见上方卡片）"
                                         )
                                     ),
                                 )
@@ -1326,6 +1365,7 @@ class ChatService(
                 conversationId = conversation.id,
                 // 生成中可随时追加插话：队列在 ChatService，循环在每个 step 边界来取
                 interjectionProvider = { drainInterjections(conversationId) },
+                jobNoticeProvider = { drainJobNotices(conversationId) },
                 memories = if (assistant.useGlobalMemory) {
                     memoryRepository.getGlobalMemories()
                 } else {

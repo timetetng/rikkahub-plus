@@ -91,6 +91,8 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                 appendLine("Same-turn ordering: tool calls issued in one assistant turn run concurrently with no ordering. A read issued alongside a write may see the old file or miss it — read in a later turn, or use the codemode tool to order them in one script.")
                 appendLine()
                 appendLine("Absolute paths work as-is. Relative paths resolve to ${defaultDir}.")
+                appendLine()
+                appendLine("Sandbox note: this tool runs inside the app process and can only reliably read/write the app's own data dirs (its internal files, and Android/data/<pkg>). Shared storage (/storage/emulated/0), container paths, and other apps' data need env_read_file / env_write_file / env_exec.")
             },
             parameters = {
                 InputSchema.Obj(
@@ -195,6 +197,7 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                 )
             },
             execute = { args ->
+                try {
                 val obj = args.jsonObject
                 val action = obj["action"]?.jsonPrimitive?.contentOrNull ?: error("action required")
 
@@ -202,8 +205,8 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                     "read" -> {
                         val path = obj["path"]?.jsonPrimitive?.content ?: error("path required")
                         val file = resolveFile(path)
-                        if (!file.exists()) error("File not found: $path")
-                        if (!file.canRead()) error("Cannot read file: $path")
+                        if (!file.exists()) error(fileMissingHint(path))
+                        if (!file.canRead()) error(filePermissionHint(path))
                         if (file.isDirectory) {
                             val listing = file.listFiles()?.map { f ->
                                 val icon = if (f.isDirectory) "📁" else "📄"
@@ -243,9 +246,11 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                     "list" -> {
                         val dirPath = obj["dir"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: defaultDir
                         val dir = resolveFile(dirPath)
-                        if (!dir.exists()) error("Directory not found: $dirPath")
-                        if (!dir.isDirectory) error("Not a directory: $dirPath")
-                        val entries = dir.listFiles()?.sortedBy { it.name } ?: emptyList()
+                        if (!dir.exists()) error(fileMissingHint(dirPath))
+                        if (!dir.isDirectory) error("Not a directory: $dirPath (use action=read for a file)")
+                        val rawEntries = dir.listFiles()
+                            ?: error(filePermissionHint(dirPath) + " (listing was refused by the filesystem)")
+                        val entries = rawEntries.sortedBy { it.name }
                         val listing = buildString {
                             appendLine("Contents of ${dir.absolutePath} (${entries.size} items):")
                             appendLine()
@@ -261,7 +266,7 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                         val source = obj["source"]?.jsonPrimitive?.content ?: error("source required")
                         val dest = obj["destination"]?.jsonPrimitive?.content ?: error("destination required")
                         val srcFile = resolveFile(source)
-                        if (!srcFile.exists()) error("Source not found: $source")
+                        if (!srcFile.exists()) error(fileMissingHint(source))
                         val dstFile = resolveDestPath(dest)
                         dstFile.parentFile?.mkdirs()
                         if (srcFile.isDirectory) {
@@ -275,7 +280,7 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                         val source = obj["source"]?.jsonPrimitive?.content ?: error("source required")
                         val dest = obj["destination"]?.jsonPrimitive?.content ?: error("destination required")
                         val srcFile = resolveFile(source)
-                        if (!srcFile.exists()) error("Source not found: $source")
+                        if (!srcFile.exists()) error(fileMissingHint(source))
                         val dstFile = resolveDestPath(dest)
                         dstFile.parentFile?.mkdirs()
                         if (!srcFile.renameTo(dstFile)) {
@@ -303,8 +308,8 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                     "delete" -> {
                         val path = obj["path"]?.jsonPrimitive?.content ?: error("path required")
                         val file = resolveFile(path)
-                        if (!file.exists()) error("File not found: $path")
-                        if (!file.canWrite()) error("Cannot delete (no write permission): $path")
+                        if (!file.exists()) error(fileMissingHint(path))
+                        if (!file.canWrite()) error(filePermissionHint(path))
                         val deleted = if (file.isDirectory) file.deleteRecursively() else file.delete()
                         if (deleted) {
                             listOf(UIMessagePart.Text("OK: deleted ${if (file.isDirectory) "directory" else "file"} $path"))
@@ -318,7 +323,7 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                             error("replace_all applies only to the single old_string/new_string form; use edits[] for several changes")
                         }
                         val file = resolveFile(path)
-                        if (!file.exists()) error("File not found: $path")
+                        if (!file.exists()) error(fileMissingHint(path))
                         val result = withFileLock(file) {
                             val r = applyTextEdits(file.readText(), edits, replaceAll)
                             file.writeText(r.text)
@@ -333,7 +338,7 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                         val root = obj["root"]?.jsonPrimitive?.contentOrNull ?: defaultDir
                         val maxResults = (obj["max_results"]?.jsonPrimitive?.intOrNull ?: 20).coerceIn(1, 100)
                         val rootDir = File(root)
-                        if (!rootDir.exists()) error("Directory not found: $root")
+                        if (!rootDir.exists()) error(fileMissingHint(root))
                         if (!rootDir.isDirectory) error("Not a directory: $root")
 
                         if (mode == "name") {
@@ -405,9 +410,51 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                     }
                     else -> error("Unknown action: $action")
                 }
+                } catch (e: java.io.IOException) {
+                    error(fileErrorHint(args, e))
+                } catch (e: SecurityException) {
+                    error(fileErrorHint(args, e))
+                }
             },
         ),
     )
+}
+
+private fun fileMissingHint(path: String): String =
+    "File not found: $path. If it is under /storage/emulated/0 (shared storage), a container path, or another app's data, the app sandbox cannot see it — use env_read_file / env_exec. Relative paths resolve under Download."
+
+private fun filePermissionHint(path: String): String =
+    "Permission denied: $path. The app sandbox has no shared-storage access; use env_read_file / env_write_file / env_exec (target=arch) for external paths."
+
+/**
+ * file 工具的 IO 错误收口：模型看到的是一句话 + 下一步怎么做，
+ * 而不是 Java 异常类名和堆栈。
+ */
+private fun fileErrorHint(args: JsonElement, e: Throwable): String {
+    val o = args.jsonObject
+    val act = o["action"]?.jsonPrimitive?.contentOrNull ?: "?"
+    val path = o["path"]?.jsonPrimitive?.contentOrNull
+        ?: o["dir"]?.jsonPrimitive?.contentOrNull
+        ?: o["source"]?.jsonPrimitive?.contentOrNull
+    val m = e.message.orEmpty()
+    val base = "file $act failed" + (path?.let { ": $it" } ?: "")
+    return when {
+        m.contains("Permission denied", true) || m.contains("EACCES") ->
+            "$base — permission denied. The app sandbox cannot access shared storage or other apps' data; use env_read_file / env_write_file / env_exec (target=arch) for /storage/emulated/0, container paths, or another app's files."
+        m.contains("No such file", true) || m.contains("not found", true) ->
+            "$base — no such file or directory (ENOENT). Prefer absolute paths; relative paths resolve under Download. External paths need env_* tools."
+        m.contains("Is a directory", true) ->
+            "$base — this is a directory; use action=list to see its contents."
+        m.contains("Not a directory", true) ->
+            "$base — a parent path component is not a directory."
+        m.contains("No space left", true) ->
+            "$base — no space left on device."
+        m.contains("Read-only", true) ->
+            "$base — read-only filesystem."
+        e is java.nio.charset.CharacterCodingException || m.contains("Input length", true) ->
+            "$base — not decodable as UTF-8 (binary file?). Inspect with env_exec: file <path> / xxd <path> | head."
+        else -> "$base — ${e.javaClass.simpleName}: ${m.ifBlank { "(no message)" }}"
+    }
 }
 
 // 和 env_read_file 对齐：单次最多 24KB / 800 行（约 6K tokens）

@@ -189,7 +189,7 @@ private fun stageForTarget(t: Target, context: Context, name: String, bytes: Byt
 private fun markPaths(t: Target, name: String): Pair<String, String> = when {
     t.isContainer -> "${EnvJobWatcher.CONTAINER_HOST_TMP}/rh-bg/$name.rc" to "${EnvJobWatcher.HOST_BG_DIR}/$name.rc"
     t.mode == "termux" -> "${EnvJobWatcher.TERMUX_BG_DIR_HOST}/$name.rc" to "${EnvJobWatcher.TERMUX_BG_DIR_HOST}/$name.rc"
-    t.mode == "ssh" -> "" to ""
+    t.mode == "ssh" -> ("\$HOME/.rh-bg/$name.rc") to "${EnvJobWatcher.SSH_RC_PREFIX}${t.container}:\$HOME/.rh-bg/$name.rc"
     else -> "${EnvJobWatcher.HOST_BG_DIR}/$name.rc" to "${EnvJobWatcher.HOST_BG_DIR}/$name.rc"
 }
 
@@ -252,6 +252,17 @@ private fun spillIfNeeded(f: File, tag: String, threshold: Int = MAX_OUTPUT_BYTE
         dest.absolutePath
     }.getOrNull()
 }
+
+/** env_jobs 的行；watcher 与文件系统扫描合并用。 */
+private data class JobRow(
+    val name: String,
+    val target: String,
+    var state: String,
+    var exit: String = "",
+    var elapsed: String = "",
+    var notify: String = "",
+    var last: String = "",
+)
 
 /** 前台执行的结果：要么跑完，要么超时（超时不一定要杀 —— exec 会把它转成后台任务接着跑）。 */
 private sealed interface ExecOutcome {
@@ -417,6 +428,15 @@ private const val TARGET_DESC =
     "Which environment this call runs in: omit = assistant default; arch (default container) | ct:<name> (another " +
         "droidspaces container) | root (real device, global mount ns) | termux (ZeroTermux) | ssh:<alias> (a remote " +
         "host, taken from the arch container's ~/.ssh/config — write the Host alias only, no user@host/-p/keys)."
+
+/** 明显是在等/轮询的命令：不要转成后台任务，直接杀并提示。 */
+private fun looksLikeWait(command: String): Boolean {
+    val c = command.trimStart()
+    if (Regex("^sleep\\s+\\d").containsMatchIn(c)) return true
+    if (Regex("^(while|until)\\b").containsMatchIn(c)) return true
+    if (Regex("\\b(gh\\s+run\\s+watch|watch\\s+-n|tail\\s+-f)\\b").containsMatchIn(c)) return true
+    return c.contains("sleep ") && (c.contains("while ") || c.contains("for "))
+}
 
 fun createEnvTools(
     context: Context,
@@ -603,12 +623,54 @@ fun createEnvTools(
         return written to writtenPath
     }
 
+    suspend fun knownJobNames(): List<String> {
+        val fromWatch = jobWatcher?.snapshot()?.map { it.name }.orEmpty()
+        val out = runHostScript(
+            "ls -1 " + HOST_BG_DIR + "/*.log " + TERMUX_BG_DIR + "/*.log 2>/dev/null | " +
+                "sed 's#.*/##; s#\\.log\$##'",
+            null,
+            20L,
+        )
+        return (fromWatch + out.stdout.lines()).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+
+    /**
+     * env_log 不写 target 时：先在 watcher 的快照里找，再探 root/termux 的日志文件。
+     * 同一名字优先最近启动的那个（重名 job 常见）。
+     */
+    suspend fun resolveJobTarget(name: String): Target {
+        val snap = jobWatcher?.snapshot()?.filter { it.name == name }.orEmpty()
+        if (snap.isNotEmpty()) {
+            val j = snap.maxByOrNull { it.startedAt }!!
+            return Target(j.target, j.container)
+        }
+        val probe = runHostScript(
+            "for d in " + HOST_BG_DIR + " " + TERMUX_BG_DIR + "; do f=\$d/" + name + ".log; " +
+                "[ -f \"\$f\" ] && echo \"\$d\"; done",
+            null,
+            20L,
+        )
+        val dirs = probe.stdout.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (dirs.size == 1) {
+            return if (dirs[0] == TERMUX_BG_DIR) Target("termux", "") else Target("root", "")
+        }
+        val known = knownJobNames()
+        error(
+            "env_log: no job '$name' found" +
+                (if (known.isEmpty()) "" else "; known jobs: ${known.take(20).joinToString(", ")}") +
+                ". Run env_jobs to see names and targets."
+        )
+    }
+
     val execTool = Tool(
         name = "env_exec",
         description = """
             Run a shell command in a device environment (NOT the app sandbox). Multi-line scripts are fine; quotes are
             passed verbatim. Long tasks (pacman/docker/builds) must use env_bg + env_log. Returns exit_code,
-            stdout, stderr. Calls issued in the same assistant turn do not run in order: to write a file and then
+            stdout, stderr. NEVER use this to wait or poll (sleep loops, repeated status checks): the foreground is
+            capped and a timeout is not a completion signal — background jobs report back by themselves.
+            Calls issued in the same assistant turn do not run in order: to write a file and then
             read it, do the read in a later turn or use the codemode tool (a synchronous script).
         """.trimIndent().replace("\n", " "),
         needsApproval = { false },
@@ -686,6 +748,16 @@ fun createEnvTools(
                 }
 
                 is ExecOutcome.Timeout -> {
+                    // 明显是 wait/poll 循环的，不要养成后台任务：后台任务本来就会自己回传，
+                    // 轮询只会制造一堆「超时→转后台」的 job。
+                    if (looksLikeWait(command)) {
+                        outcome.kill()
+                        error(
+                            "env_exec: this command looks like a wait/poll loop and was killed after ${timeout}s. " +
+                                "Background jobs report their own completion — do NOT poll. Start long work with env_bg, " +
+                                "then carry on; use env_log only for a one-off look."
+                        )
+                    }
                     // 还没跑完 —— 不杀它。交给看门狗收养成一个后台任务：进程继续跑、输出继续写，
                     // 退出后自动把结果注入本会话。ssh 不行（远端进程本地收养不了）。
                     val w = jobWatcher
@@ -700,7 +772,9 @@ fun createEnvTools(
                             conversationId = cid,
                             logPathHost = outcome.outFile.absolutePath,
                             startedAt = outcome.startedAt,
-                            notifyMode = "reply",
+                            // 超时被收养的 exec 是「顺带变长」的任务，不是用户明确要的后台任务：
+                            // 默认只插卡片、不触发模型回复，避免一堆旧 bg 扎堆把模型叫起来。
+                            notifyMode = "quiet",
                         )
                         val payload = buildJsonObject {
                             put("target", t.label)
@@ -709,7 +783,7 @@ fun createEnvTools(
                             put("job", label)
                             put("note", "still running after ${timeout}s — handed over to background job '$label'. " +
                                 "It keeps running on its own; the result is injected into this conversation when " +
-                                "it exits. Do NOT poll it, just carry on with the user.")
+                                "it exits (quietly: no reply is forced). Do NOT poll it, just carry on with the user.")
                             put("stdout_so_far", JsonPrimitive(trimOutput(readFileCapped(outcome.outFile))))
                             put("stderr_so_far", JsonPrimitive(trimOutput(readFileCapped(outcome.errFile))))
                         }
@@ -1011,7 +1085,8 @@ fun createEnvTools(
         description = """
             Start a LONG-RUNNING background job in a device environment. Containers: systemd unit /root/.wsjobs/<name>.sh.
             root/termux: setsid + log file. `name` = A-Za-z0-9_.- . Jobs do NOT inherit the executor env (${'$'}GITHUB_TOKEN
-            etc.). Read later with env_log.
+            etc.). Completion is injected into this conversation automatically — do NOT poll it; use env_log only
+            for a one-off progress look.
         """.trimIndent().replace("\n", " "),
         needsApproval = { false },
         parameters = {
@@ -1034,7 +1109,8 @@ fun createEnvTools(
                         put("description", "reply (default): when the job finishes, its result is injected into the " +
                             "conversation it was started from and a follow-up reply is generated. " +
                             "quiet: inject the result only, no reply. none: do not report back. " +
-                            "Not supported for ssh targets.")
+                            "Jobs finishing together are batched into ONE message and at most one reply. " +
+                            "Supported on ssh targets too (polled through the arch container).")
                     })
                     put("notify_after", buildJsonObject {
                         put("type", "integer")
@@ -1063,10 +1139,17 @@ fun createEnvTools(
                 append("(\n").append(command).append("\n)\n")
                 append("__rh_rc=\$?\n")
                 if (rcScript.isNotEmpty()) {
-                    append("mkdir -p \"\$(dirname ").append(shq(rcScript)).append(")\" 2>/dev/null\n")
-                    append("printf '%s' \"\$__rh_rc\" > ").append(shq(rcScript)).append(".tmp 2>/dev/null")
-                    append(" && mv -f ").append(shq(rcScript)).append(".tmp ").append(shq(rcScript))
-                    append(" 2>/dev/null\n")
+                    if (t.mode == "ssh") {
+                        // 远端 rc：$HOME 必须在远端展开，不能套单引号
+                        append("mkdir -p \"\$HOME/.rh-bg\" 2>/dev/null\n")
+                        append("printf '%s' \"\$__rh_rc\" > \"\$HOME/.rh-bg/").append(name).append(".rc.tmp\" 2>/dev/null")
+                        append(" && mv -f \"\$HOME/.rh-bg/").append(name).append(".rc.tmp\" \"\$HOME/.rh-bg/").append(name).append(".rc\" 2>/dev/null\n")
+                    } else {
+                        append("mkdir -p \"\$(dirname ").append(shq(rcScript)).append(")\" 2>/dev/null\n")
+                        append("printf '%s' \"\$__rh_rc\" > ").append(shq(rcScript)).append(".tmp 2>/dev/null")
+                        append(" && mv -f ").append(shq(rcScript)).append(".tmp ").append(shq(rcScript))
+                        append(" 2>/dev/null\n")
+                    }
                 }
                 append("exit \$__rh_rc\n")
             }
@@ -1101,12 +1184,14 @@ fun createEnvTools(
             val w = jobWatcher
             val cid = conversationId
             if (w != null && cid != null && rcHost.isNotEmpty() && notifyMode != "none") {
-                runCatching { runHostScript("rm -f " + shq(rcHost), null, 10L) }
+                if (!rcHost.startsWith(EnvJobWatcher.SSH_RC_PREFIX)) {
+                    runCatching { runHostScript("rm -f " + shq(rcHost), null, 10L) }
+                }
                 w.register(
                     EnvJobWatcher.WatchedJob(
                         name = name,
                         target = t.mode,
-                        container = if (t.isContainer) t.container else "",
+                        container = if (t.isContainer || t.mode == "ssh") t.container else "",
                         rcPathHost = rcHost,
                         conversationId = cid.toString(),
                         startedAt = System.currentTimeMillis(),
@@ -1119,7 +1204,8 @@ fun createEnvTools(
                 put("target", t.label)
                 put("name", name)
                 put("status", "started")
-                put("note", "background job '$name' started in ${t.label}; read it with env_log")
+                put("note", "background job '$name' started in ${t.label}; do NOT poll — completion is injected " +
+                    "automatically. Continue with other work; env_log is for a one-off look only.")
                 if (notifyMode == "none" || cid == null || w == null) {
                     put("notify", "off")
                 } else {
@@ -1139,7 +1225,9 @@ fun createEnvTools(
         name = "env_log",
         description = """
             Read state + log tail of a job started with env_bg (container: systemd journal; root/termux: rh-bg log
-            file).
+            file; ssh: polled over ssh). If `target` is omitted it is auto-resolved from the job watcher / rh-bg
+            directories. Reading a finished job marks it delivered, so it will not be re-injected as a card.
+            This is a one-off inspection, NOT a wait primitive — never call it in a loop to poll a job.
         """.trimIndent().replace("\n", " "),
         needsApproval = { false },
         parameters = {
@@ -1162,10 +1250,21 @@ fun createEnvTools(
             )
         },
         execute = { args ->
-            val t = resolveTarget(args.jsonObject["target"]?.jsonPrimitive?.contentOrNull, cfgTarget)
             val name = args.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             if (name.isEmpty() || !name.all { it.isLetterOrDigit() || it in "_.-" }) {
                 error("env_log: 'name' must be non-empty and contain only A-Za-z0-9_.-")
+            }
+            val explicitTarget = args.jsonObject["target"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+            val t = if (explicitTarget != null) resolveTarget(explicitTarget, cfgTarget)
+            else resolveJobTarget(name)
+            jobWatcher?.let { w ->
+                if (w.isWatching(name) && !w.allowPoll(name)) {
+                    error(
+                        "env_log: '$name' is still running — do not poll it. Completion is injected automatically; " +
+                            "keep working on something else and read it once when it arrives."
+                    )
+                }
             }
             val lines = (args.jsonObject["lines"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 60)
                 .coerceIn(1, 5000)
@@ -1189,19 +1288,160 @@ fun createEnvTools(
                     append("[ -f \"\$d/").append(name).append(".log\" ] || { echo 'env_log: no such job' >&2; exit 3; }\n")
                     append("if [ -f \"\$d/").append(name).append(".pid\" ] && kill -0 \"\$(cat \"\$d/").append(name)
                         .append(".pid\")\" 2>/dev/null; then echo \"${META_PREFIX}state=running\"; else echo \"${META_PREFIX}state=finished\"; fi\n")
+                    append("rc=\$(cat \"\$d/").append(name).append(".rc\" 2>/dev/null)\n")
+                    append("printf '${META_PREFIX}rc=%s\\n' \"\$rc\"\n")
                     append("tail -n ").append(lines).append(" \"\$d/").append(name).append(".log\"\n")
                 }
                 val res = runInTarget(t, script, defTimeout.coerceAtLeast(30L))
                 if (res.exitCode != 0) failWith(res.stderr, res.exitCode, "env_log failed")
-                val firstLine = res.stdout.substringBefore('\n')
-                val state = firstLine.removePrefix(STATE_META).trim()
-                val body = if (res.stdout.contains('\n')) res.stdout.substringAfter('\n') else ""
+                val outLines = res.stdout.lines()
+                val state = outLines.firstOrNull()?.removePrefix(STATE_META)?.trim().orEmpty()
+                val rc = outLines.getOrNull(1)?.removePrefix(META_PREFIX + "rc=")?.trim().orEmpty()
+                val body = outLines.drop(2).joinToString("\n")
+                // 模型已经读到结束结果了：这张卡片/这次回复都不必再补
+                if (state == "finished" && rc.isNotEmpty()) {
+                    jobWatcher?.markDelivered(name, t.mode)
+                }
                 buildJsonObject {
                     put("target", t.label)
                     put("name", name)
                     put("state", state)
+                    if (rc.isNotEmpty()) put("exit_code", rc)
                     put("log", JsonPrimitive(trimOutput(body)))
                 }
+            }
+            listOf(UIMessagePart.Text(payload.toString()))
+        },
+    )
+
+    val jobsTool = Tool(
+        name = "env_jobs",
+        description = "List background jobs across targets: name, target, state (running/finished), exit code, " +
+            "elapsed, notify mode and last log line. Use it before env_log when you are not sure of the exact " +
+            "name/target; env_log can also resolve the target by itself.",
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("target", buildJsonObject {
+                        put("type", "string")
+                        put("description", TARGET_DESC + " Only used to decide which container to scan.")
+                    })
+                },
+            )
+        },
+        execute = { args ->
+            val t = resolveTarget(args.jsonObject["target"]?.jsonPrimitive?.contentOrNull, cfgTarget)
+            val now = System.currentTimeMillis()
+            val rows = LinkedHashMap<String, JobRow>()
+            fun key(name: String, target: String) = "$target:$name"
+            fun putRow(r: JobRow) {
+                val old = rows[key(r.name, r.target)]
+                if (old == null) {
+                    rows[key(r.name, r.target)] = r
+                } else {
+                    // watcher 的行信息更全，fs 扫描只补 last / state
+                    if (old.last.isBlank()) old.last = r.last
+                    if (old.state == "watching" && r.state != "done") old.state = r.state
+                    if (old.exit.isBlank()) old.exit = r.exit
+                }
+            }
+
+            jobWatcher?.snapshot()?.forEach { j ->
+                val label = when {
+                    j.target == "arch" -> "arch:${j.container}"
+                    j.target == "ssh" -> "ssh:${j.container}"
+                    else -> j.target
+                }
+                putRow(
+                    JobRow(
+                        name = j.name,
+                        target = label,
+                        state = "watching",
+                        elapsed = ((now - j.startedAt) / 1000).toString() + "s",
+                        notify = j.notifyMode,
+                    )
+                )
+            }
+
+            val scan = runHostScript(
+                buildString {
+                    append("for d in ").append(HOST_BG_DIR).append(" ").append(TERMUX_BG_DIR).append("; do\n")
+                    append("  for f in \"\$d\"/*.log; do\n")
+                    append("    [ -e \"\$f\" ] || continue\n")
+                    append("    n=\${f##*/}; n=\${n%.log}\n")
+                    append("    st=done\n")
+                    append("    if [ -f \"\$d/\$n.pid\" ] && kill -0 \"\$(cat \"\$d/\$n.pid\")\" 2>/dev/null; then st=running; fi\n")
+                    append("    rc=\$(cat \"\$d/\$n.rc\" 2>/dev/null)\n")
+                    append("    last=\$(tail -n 1 \"\$f\" 2>/dev/null | tr '\\n' ' ' | cut -c1-160)\n")
+                    append("    printf 'J|%s|%s|%s|%s|%s\\n' \"\$d\" \"\$n\" \"\$st\" \"\$rc\" \"\$last\"\n")
+                    append("  done\n")
+                    append("done\n")
+                },
+                null,
+                30L,
+            )
+            scan.stdout.lineSequence().forEach { line ->
+                if (!line.startsWith("J|")) return@forEach
+                val f = line.split('|', limit = 6)
+                if (f.size < 6) return@forEach
+                val dir = f[1]
+                val target = if (dir == TERMUX_BG_DIR) "termux" else "root"
+                putRow(
+                    JobRow(
+                        name = f[2],
+                        target = target,
+                        state = f[3],
+                        exit = f[4],
+                        last = f[5],
+                    )
+                )
+            }
+
+            if (t.isContainer) {
+                // 只查「已经在跑」的容器；不为了一次列表把容器拉起来
+                val alive = runHostScript(
+                    "p=\$(cat /data/local/Droidspaces/Pids/${t.container}.pid 2>/dev/null); " +
+                        "[ -n \"\$p\" ] && kill -0 \"\$p\" 2>/dev/null && echo yes",
+                    null,
+                    15L,
+                ).stdout.contains("yes")
+                val wr = if (alive) {
+                    runHostScript("WS_NAME=${shq(t.container)} $WS_TOOL jobs 2>&1", null, 45L)
+                } else {
+                    ExecResult(0, "", "")
+                }
+                val unit = Regex("""^ws-(\S+?)\.service\s+\S+\s+(\S+)""")
+                wr.stdout.lineSequence().forEach { line ->
+                    val m = unit.find(line.trim()) ?: return@forEach
+                    val name = m.groupValues[1]
+                    val st = when (m.groupValues[2]) {
+                        "active" -> "running"
+                        "failed" -> "failed"
+                        else -> "done"
+                    }
+                    putRow(JobRow(name = name, target = "arch:${t.container}", state = st))
+                }
+            }
+
+            val arr = kotlinx.serialization.json.buildJsonArray {
+                rows.values.take(40).forEach { r ->
+                    add(
+                        buildJsonObject {
+                            put("name", r.name)
+                            put("target", r.target)
+                            put("state", r.state)
+                            if (r.exit.isNotEmpty()) put("exit_code", r.exit)
+                            if (r.elapsed.isNotEmpty()) put("elapsed", r.elapsed)
+                            if (r.notify.isNotEmpty()) put("notify", r.notify)
+                            if (r.last.isNotEmpty()) put("last", r.last)
+                        }
+                    )
+                }
+            }
+            val payload = buildJsonObject {
+                put("target", t.label)
+                put("count", rows.size)
+                put("jobs", arr)
             }
             listOf(UIMessagePart.Text(payload.toString()))
         },
@@ -1217,6 +1457,7 @@ fun createEnvTools(
         guardConcurrency(listTool, cfgTarget, pathScoped = true),
         guardConcurrency(bgTool, cfgTarget, pathScoped = false),
         logTool, // 只读日志，不参与
+        jobsTool, // 只读任务列表，不参与
     )
 }
 
