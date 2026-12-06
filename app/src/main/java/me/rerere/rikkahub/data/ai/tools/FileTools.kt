@@ -463,9 +463,9 @@ private fun appOwnedAliases(context: Context?): List<Pair<String, File>> {
     val pkg = context.packageName
     val aliases = mutableListOf<Pair<String, File>>()
     context.getExternalFilesDir(null)?.let { ext ->
-        ext.parentFile?.parentFile?.let { root ->
-            aliases += "/storage/emulated/0/Android/data/$pkg" to root
-            aliases += "/data/media/0/Android/data/$pkg" to root
+        ext.parentFile?.let { pkgDir ->
+            aliases += "/storage/emulated/0/Android/data/$pkg" to pkgDir
+            aliases += "/data/media/0/Android/data/$pkg" to pkgDir
         }
     }
     context.externalCacheDir?.let { cache ->
