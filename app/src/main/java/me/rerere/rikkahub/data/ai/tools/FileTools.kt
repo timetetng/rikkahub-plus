@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import android.content.Context
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -33,10 +34,15 @@ private fun <T> withFileLock(file: File, block: () -> T): T {
 /**
  * 文件操作工具 — 统一 file 工具，通过 action 参数选择操作。
  */
-fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List<Tool> {
+fun createFileTools(
+    context: Context? = null,
+    workspaceDir: String = "/storage/emulated/0/Download",
+): List<Tool> {
     val defaultDir = workspaceDir
+    val ownedAliases = appOwnedAliases(context)
 
     fun resolveFile(path: String): File {
+        resolveOwnedPath(path, ownedAliases)?.let { return it }
         val f = File(path)
         if (f.exists() || path.startsWith("/")) return f
         val fallback = File(defaultDir, path).normalize()
@@ -47,6 +53,7 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
     }
 
     fun resolveDestPath(path: String): File {
+        resolveOwnedPath(path, ownedAliases)?.let { return it }
         val f = File(path)
         if (path.startsWith("/")) return f
         val fallback = File(defaultDir, path).normalize()
@@ -84,13 +91,14 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                 appendLine("- old_string/new_string/replace_all: Find-and-replace (patch)")
                 appendLine("- edits: array of {old_string,new_string} — several non-overlapping changes in ONE call; use this instead of two parallel patches")
                 appendLine("- offset/limit: Line range for paginated read (read)")
-                appendLine("- dir: Directory to list (list, default: ${defaultDir})")
+                appendLine("- dir: Directory to list (alias: path). Required for list — no implicit Download default")
                 appendLine("- mode/pattern/root: Search parameters (search)")
                 appendLine("- file_pattern/use_regex/context: Advanced search options")
                 appendLine()
                 appendLine("Same-turn ordering: tool calls issued in one assistant turn run concurrently with no ordering. A read issued alongside a write may see the old file or miss it — read in a later turn, or use the codemode tool to order them in one script.")
                 appendLine()
                 appendLine("Absolute paths work as-is. Relative paths resolve to ${defaultDir}.")
+                appendLine("This app's own dirs are auto-mapped: /storage/emulated/0/Android/data/<pkg>/..., /data/media/0/Android/data/<pkg>/... and /data/user/0/<pkg>/... all work.")
                 appendLine()
                 appendLine("Sandbox note: this tool runs inside the app process and can only reliably read/write the app's own data dirs (its internal files, and Android/data/<pkg>). Shared storage (/storage/emulated/0), container paths, and other apps' data need env_read_file / env_write_file / env_exec.")
             },
@@ -200,12 +208,15 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                 try {
                 val obj = args.jsonObject
                 val action = obj["action"]?.jsonPrimitive?.contentOrNull ?: error("action required")
+                val ignored = obj.keys - ACTION_PARAMS[action].orEmpty() - "action"
+                val warn = if (ignored.isEmpty()) "" else
+                    "note: ignored parameter(s) ${ignored.joinToString(", ")} — not valid for action=$action\n"
 
-                when (action) {
+                val parts = when (action) {
                     "read" -> {
                         val path = obj["path"]?.jsonPrimitive?.content ?: error("path required")
                         val file = resolveFile(path)
-                        if (!file.exists()) error(fileMissingHint(path))
+                        if (!file.exists()) error(fileMissingHint(path, context))
                         if (!file.canRead()) error(filePermissionHint(path))
                         if (file.isDirectory) {
                             val listing = file.listFiles()?.map { f ->
@@ -244,9 +255,11 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                         listOf(UIMessagePart.Text("OK: wrote ${content.length} bytes to ${path.absolutePath}"))
                     }
                     "list" -> {
-                        val dirPath = obj["dir"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: defaultDir
+                        val dirPath = obj["dir"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                            ?: obj["path"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                            ?: error("action=list requires dir (alias: path); the implicit Download default was removed. e.g. {\"action\":\"list\",\"dir\":\"/data/user/0/me.rerere.rikkahub/files\"}")
                         val dir = resolveFile(dirPath)
-                        if (!dir.exists()) error(fileMissingHint(dirPath))
+                        if (!dir.exists()) error(fileMissingHint(dirPath, context))
                         if (!dir.isDirectory) error("Not a directory: $dirPath (use action=read for a file)")
                         val rawEntries = dir.listFiles()
                             ?: error(filePermissionHint(dirPath) + " (listing was refused by the filesystem)")
@@ -266,7 +279,7 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                         val source = obj["source"]?.jsonPrimitive?.content ?: error("source required")
                         val dest = obj["destination"]?.jsonPrimitive?.content ?: error("destination required")
                         val srcFile = resolveFile(source)
-                        if (!srcFile.exists()) error(fileMissingHint(source))
+                        if (!srcFile.exists()) error(fileMissingHint(source, context))
                         val dstFile = resolveDestPath(dest)
                         dstFile.parentFile?.mkdirs()
                         if (srcFile.isDirectory) {
@@ -280,7 +293,7 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                         val source = obj["source"]?.jsonPrimitive?.content ?: error("source required")
                         val dest = obj["destination"]?.jsonPrimitive?.content ?: error("destination required")
                         val srcFile = resolveFile(source)
-                        if (!srcFile.exists()) error(fileMissingHint(source))
+                        if (!srcFile.exists()) error(fileMissingHint(source, context))
                         val dstFile = resolveDestPath(dest)
                         dstFile.parentFile?.mkdirs()
                         if (!srcFile.renameTo(dstFile)) {
@@ -308,7 +321,7 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                     "delete" -> {
                         val path = obj["path"]?.jsonPrimitive?.content ?: error("path required")
                         val file = resolveFile(path)
-                        if (!file.exists()) error(fileMissingHint(path))
+                        if (!file.exists()) error(fileMissingHint(path, context))
                         if (!file.canWrite()) error(filePermissionHint(path))
                         val deleted = if (file.isDirectory) file.deleteRecursively() else file.delete()
                         if (deleted) {
@@ -323,7 +336,7 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                             error("replace_all applies only to the single old_string/new_string form; use edits[] for several changes")
                         }
                         val file = resolveFile(path)
-                        if (!file.exists()) error(fileMissingHint(path))
+                        if (!file.exists()) error(fileMissingHint(path, context))
                         val result = withFileLock(file) {
                             val r = applyTextEdits(file.readText(), edits, replaceAll)
                             file.writeText(r.text)
@@ -335,10 +348,12 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                     "search" -> {
                         val mode = obj["mode"]?.jsonPrimitive?.contentOrNull ?: "name"
                         val pattern = obj["pattern"]?.jsonPrimitive?.contentOrNull ?: error("pattern required")
-                        val root = obj["root"]?.jsonPrimitive?.contentOrNull ?: defaultDir
+                        val root = obj["root"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                            ?: obj["path"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                            ?: error("action=search requires root (alias: path); the implicit Download default was removed. e.g. {\"action\":\"search\",\"pattern\":\"*.md\",\"root\":\"/data/user/0/me.rerere.rikkahub/files\"}")
                         val maxResults = (obj["max_results"]?.jsonPrimitive?.intOrNull ?: 20).coerceIn(1, 100)
-                        val rootDir = File(root)
-                        if (!rootDir.exists()) error(fileMissingHint(root))
+                        val rootDir = resolveFile(root)
+                        if (!rootDir.exists()) error(fileMissingHint(root, context))
                         if (!rootDir.isDirectory) error("Not a directory: $root")
 
                         if (mode == "name") {
@@ -410,6 +425,8 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
                     }
                     else -> error("Unknown action: $action")
                 }
+                if (warn.isEmpty()) parts
+                else parts.map { part -> if (part is UIMessagePart.Text) part.copy(text = warn + part.text) else part }
                 } catch (e: java.io.IOException) {
                     error(fileErrorHint(args, e))
                 } catch (e: SecurityException) {
@@ -420,8 +437,72 @@ fun createFileTools(workspaceDir: String = "/storage/emulated/0/Download"): List
     )
 }
 
-private fun fileMissingHint(path: String): String =
-    "File not found: $path. If it is under /storage/emulated/0 (shared storage), a container path, or another app's data, the app sandbox cannot see it — use env_read_file / env_exec. Relative paths resolve under Download."
+private fun fileMissingHint(path: String, context: Context? = null): String {
+    val pkg = context?.packageName
+    return when {
+        path.startsWith("/data/user/0/") || path.startsWith("/data/data/") ->
+            if (pkg != null && (path.startsWith("/data/user/0/" + pkg) || path.startsWith("/data/data/" + pkg)))
+                "File not found: $path — inside this app's own dir but not created yet; use action=write / action=mkdir."
+            else
+                "File not found: $path — another app's private data, invisible to this sandbox. Use env_read_file / env_exec (target=root)."
+        path.startsWith("/storage/") || path.startsWith("/sdcard") || path.startsWith("/data/media") ||
+            path.startsWith("/mnt/") ->
+            "File not found: $path — outside the app sandbox. Use env_read_file / env_write_file / env_exec; only this app's own Android/data/<pkg> and /data/user/0/<pkg> are mapped automatically."
+        path.startsWith("/proc") || path.startsWith("/sys") || path.startsWith("/data/adb") || path.startsWith("/root") ->
+            "File not found: $path — system/container path, invisible to the app sandbox. Use env_exec."
+        else -> "File not found: $path. Prefer absolute paths; relative paths resolve under Download."
+    }
+}
+
+/**
+ * 本 app 自己目录的路径别名：scoped storage 下 /storage/.../Android/data/<pkg> 和
+ * /data/media/0/... 指同一处，/data/user/0/<pkg> 指内部 files；统一折算成 Context 给的真实路径。
+ */
+private fun appOwnedAliases(context: Context?): List<Pair<String, File>> {
+    if (context == null) return emptyList()
+    val pkg = context.packageName
+    val aliases = mutableListOf<Pair<String, File>>()
+    context.getExternalFilesDir(null)?.let { ext ->
+        ext.parentFile?.parentFile?.let { root ->
+            aliases += "/storage/emulated/0/Android/data/$pkg" to root
+            aliases += "/data/media/0/Android/data/$pkg" to root
+        }
+    }
+    context.externalCacheDir?.let { cache ->
+        aliases += "/storage/emulated/0/Android/data/$pkg/cache" to cache
+        aliases += "/data/media/0/Android/data/$pkg/cache" to cache
+    }
+    context.getExternalMediaDirs().firstOrNull()?.let { media ->
+        aliases += "/storage/emulated/0/Android/media/$pkg" to media
+        aliases += "/data/media/0/Android/media/$pkg" to media
+    }
+    context.dataDir?.let { data ->
+        aliases += "/data/user/0/$pkg" to File(data)
+        aliases += "/data/data/$pkg" to File(data)
+    }
+    return aliases.sortedByDescending { it.first.length }
+}
+
+private fun resolveOwnedPath(path: String, aliases: List<Pair<String, File>>): File? {
+    if (!path.startsWith("/")) return null
+    for ((prefix, target) in aliases) {
+        if (path == prefix) return target
+        if (path.startsWith("$prefix/")) return File(target, path.removePrefix(prefix).trimStart('/'))
+    }
+    return null
+}
+
+private val ACTION_PARAMS: Map<String, Set<String>> = mapOf(
+    "read" to setOf("path", "offset", "limit"),
+    "write" to setOf("path", "content"),
+    "list" to setOf("dir", "path"),
+    "search" to setOf("mode", "pattern", "root", "path", "max_results", "type_filter", "file_pattern", "use_regex", "context"),
+    "copy" to setOf("source", "destination"),
+    "move" to setOf("source", "destination"),
+    "mkdir" to setOf("path"),
+    "delete" to setOf("path"),
+    "patch" to setOf("path", "old_string", "new_string", "replace_all", "edits"),
+)
 
 private fun filePermissionHint(path: String): String =
     "Permission denied: $path. The app sandbox has no shared-storage access; use env_read_file / env_write_file / env_exec (target=arch) for external paths."
