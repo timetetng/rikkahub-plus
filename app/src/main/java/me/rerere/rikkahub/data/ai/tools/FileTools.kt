@@ -476,10 +476,9 @@ private fun appOwnedAliases(context: Context?): List<Pair<String, File>> {
         aliases += "/storage/emulated/0/Android/media/$pkg" to media
         aliases += "/data/media/0/Android/media/$pkg" to media
     }
-    context.dataDir?.let { data ->
-        aliases += "/data/user/0/$pkg" to File(data)
-        aliases += "/data/data/$pkg" to File(data)
-    }
+    val data = context.dataDir
+    aliases += "/data/user/0/$pkg" to data
+    aliases += "/data/data/$pkg" to data
     return aliases.sortedByDescending { it.first.length }
 }
 
