@@ -377,14 +377,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 is McpFsCommand.ListMount ->
                     "mcp 目录 · ${invocation.path.removePrefix("/mnt/mcp").ifBlank { "/" }}"
                 is McpFsCommand.Service -> "mcp 服务 · ${invocation.action}"
-                null -> {
-                    val preview = command.lineSequence().firstOrNull()?.trim().orEmpty()
-                    when {
-                        preview.isEmpty() -> "env_exec"
-                        preview.length > 60 -> "env · ${preview.take(60)}…"
-                        else -> "env · $preview"
-                    }
-                }
+                null -> "env_exec"
             }
         }
 
