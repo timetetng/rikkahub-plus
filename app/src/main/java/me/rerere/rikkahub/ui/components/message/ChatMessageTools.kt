@@ -62,6 +62,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.McpFsCommand
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.highlight.CodeHighlightText
 import me.rerere.hugeicons.HugeIcons
@@ -130,6 +131,7 @@ private object ToolNames {
     const val EXECUTE_COMMAND = "execute_command"
     const val PRESENT_FILE = "present_file"
     const val EVAL_JS = "eval_javascript"
+    const val ENV_EXEC = "env_exec"
 }
 
 private object MemoryActions {
@@ -360,6 +362,29 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 "分享 $path"
             } else {
                 "分享文件..."
+            }
+        }
+
+        ToolNames.ENV_EXEC -> {
+            val command = arguments.getStringContent("command").orEmpty()
+            when (val invocation = McpFsCommand.parse(command)) {
+                is McpFsCommand.Call -> {
+                    val prefix = invocation.server?.let { "$it · " }.orEmpty()
+                    if (invocation.describe) "mcp ${prefix}查看 ${invocation.tool} 用法"
+                    else "mcp $prefix${invocation.tool}"
+                }
+                is McpFsCommand.Search -> "mcp 搜索 · ${invocation.query.ifBlank { "工具" }}"
+                is McpFsCommand.ListMount ->
+                    "mcp 目录 · ${invocation.path.removePrefix("/mnt/mcp").ifBlank { "/" }}"
+                is McpFsCommand.Service -> "mcp 服务 · ${invocation.action}"
+                null -> {
+                    val preview = command.lineSequence().firstOrNull()?.trim().orEmpty()
+                    when {
+                        preview.isEmpty() -> "env_exec"
+                        preview.length > 60 -> "env · ${preview.take(60)}…"
+                        else -> "env · $preview"
+                    }
+                }
             }
         }
 

@@ -60,15 +60,15 @@ object EnvExecToolUI : ToolUIRenderer {
         return when (invocation) {
             is McpFsCommand.Call -> {
                 val prefix = invocation.server?.let { "$it · " }.orEmpty()
-                if (invocation.describe) "MCP ${prefix}查看 ${invocation.tool} 用法"
-                else "MCP $prefix${invocation.tool}"
+                if (invocation.describe) "mcp ${prefix}查看 ${invocation.tool} 用法"
+                else "mcp $prefix${invocation.tool}"
             }
             is McpFsCommand.Search ->
-                "MCP 搜索 · ${invocation.query.ifBlank { "工具" }}"
+                "mcp 搜索 · ${invocation.query.ifBlank { "工具" }}"
             is McpFsCommand.ListMount ->
-                "MCP 目录 · ${invocation.path.removePrefix("/mnt/mcp").ifBlank { "/" }}"
+                "mcp 目录 · ${invocation.path.removePrefix("/mnt/mcp").ifBlank { "/" }}"
             is McpFsCommand.Service ->
-                "MCP 服务 · ${invocation.action}"
+                "mcp 服务 · ${invocation.action}"
         }
     }
 
