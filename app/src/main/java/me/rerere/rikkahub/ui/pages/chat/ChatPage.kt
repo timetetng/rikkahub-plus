@@ -720,6 +720,7 @@ private fun ChatPageContent(
                             vm.quietGenerate(args, onDraft)
                         }
                     },
+                    onSlashReload = { vm.reloadPromptCache() },
                     onSlashVar = { op, name, value ->
                         val (newSettings, result) = applyMacroVarSlash(
                             context = context,

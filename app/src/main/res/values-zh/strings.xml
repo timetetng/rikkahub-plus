@@ -1678,6 +1678,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="group_rounds_unlimited">0=无上限</string>
   <string name="group_member_settings">成员设置(Member Settings)</string>
   <string name="group_talkativeness">话多程度(Talkativeness)</string>
+  <string name="slash_reload_desc">重载系统提示词、工具目录和缓存（免重启）</string>
   <string name="slash_help_desc">显示可用命令</string>
   <string name="slash_sys_desc">插入系统消息：直接写入一条系统消息，不触发生成</string>
   <string name="slash_sys_hint">[name=显示名] [at=位置] [文本]</string>

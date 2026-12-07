@@ -170,6 +170,7 @@ fun ChatInput(
     onSlashImpersonate: ((String) -> Unit)? = null,
     onSlashRerollPick: ((String) -> Unit)? = null,
     onSlashGen: ((ChatService.GenArgs, (String) -> Unit) -> Unit)? = null,
+    onSlashReload: (() -> Unit)? = null,
 ) {
     val toaster = LocalToaster.current
     val assistant = settings.getCurrentAssistant()
@@ -249,6 +250,7 @@ fun ChatInput(
                         onSlashImpersonate = onSlashImpersonate,
                         onSlashRerollPick = onSlashRerollPick,
                         onSlashGen = onSlashGen,
+                        onSlashReload = onSlashReload,
                         context = slashContext,
                     )
                 } else {
@@ -635,6 +637,7 @@ private fun TextInputRow(
     onSlashImpersonate: ((String) -> Unit)? = null,
     onSlashRerollPick: ((String) -> Unit)? = null,
     onSlashGen: ((ChatService.GenArgs, (String) -> Unit) -> Unit)? = null,
+    onSlashReload: (() -> Unit)? = null,
     helpDialogVisible: Boolean,
     onDismissHelpDialog: () -> Unit,
     onShowHelp: () -> Unit,
@@ -880,6 +883,7 @@ private fun TextInputRow(
                                                 onSlashImpersonate = onSlashImpersonate,
                                                 onSlashRerollPick = onSlashRerollPick,
                                                 onSlashGen = onSlashGen,
+                                                onSlashReload = onSlashReload,
                                                 context = slashContext,
                                             )
                                         } else {
@@ -957,6 +961,7 @@ private fun TextInputRow(
                                                 onSlashImpersonate = onSlashImpersonate,
                                                 onSlashRerollPick = onSlashRerollPick,
                                                 onSlashGen = onSlashGen,
+                                                onSlashReload = onSlashReload,
                                                 context = slashContext,
                                             )
                                         } else {
@@ -1294,9 +1299,20 @@ private fun handleBuiltinSlash(
     onSlashImpersonate: ((String) -> Unit)? = null,
     onSlashRerollPick: ((String) -> Unit)? = null,
     onSlashGen: ((ChatService.GenArgs, (String) -> Unit) -> Unit)? = null,
+    onSlashReload: (() -> Unit)? = null,
     context: android.content.Context,
 ) {
     when (cmd.builtinKind) {
+        BuiltinSlashKind.RELOAD -> {
+            if (onSlashReload == null) {
+                toaster.show(context.getString(R.string.slash_toast_not_supported))
+            } else {
+                onSlashReload()
+                state.clearInput()
+                toaster.show(context.getString(R.string.slash_reload_desc))
+            }
+        }
+
         BuiltinSlashKind.HELP -> {
             // 在 UI 里列出全部可用命令，不再弹 toast
             onShowHelp()

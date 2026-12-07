@@ -87,12 +87,22 @@ enum class BuiltinSlashKind {
 
     /** 复制当前角色卡（需要页面回调） */
     DUPLICATE,
+
+    /** 清掉系统提示词/工具目录缓存，让当前会话下一轮重新组装 */
+    RELOAD,
 }
 
 /**
  * 内置命令 — 官方 SillyTavern 常用命令的实用子集，全局可用
  */
 fun builtinSlashCommands(context: Context): List<SlashCommand> = listOf(
+    SlashCommand(
+        name = "reload",
+        description = context.getString(R.string.slash_reload_desc),
+        content = "",
+        filePath = "builtin",
+        builtinKind = BuiltinSlashKind.RELOAD,
+    ),
     SlashCommand(
         name = "help",
         description = context.getString(R.string.slash_help_desc),

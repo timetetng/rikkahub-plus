@@ -140,6 +140,12 @@ class ChatVM(
     val mcpManager = chatService.mcpManager
 
     // 更新设置
+    /** /reload：清掉系统提示词与工具目录缓存，当前会话下一轮重新组装。 */
+    fun reloadPromptCache() {
+        me.rerere.rikkahub.data.ai.prompts.SystemPromptAssembler.invalidateCache()
+        me.rerere.rikkahub.data.ai.tools.invalidateMcpFsCatalog()
+    }
+
     fun updateSettings(newSettings: Settings): Job {
         return viewModelScope.launch {
             val oldSettings = settings.value

@@ -449,6 +449,11 @@ private const val MCP_CATALOG_TTL_MS = 10_000L
 @Volatile
 private var mcpCatalogSnapshot = McpCatalogSnapshot()
 
+/** 清掉 mcpfs 目录快照，下一轮重新扫描挂载点。 */
+fun invalidateMcpFsCatalog() {
+    mcpCatalogSnapshot = McpCatalogSnapshot()
+}
+
 /**
  * 扫一遍容器里的 /mnt/mcp，生成紧凑目录（server + 工具名）。
  * 10 秒缓存：挂载变化下一轮对话就能看到，同时避免每轮都起 subprocess。

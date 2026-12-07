@@ -1678,6 +1678,7 @@
   <string name="group_rounds_unlimited">0 = unlimited</string>
   <string name="group_member_settings">Member Settings</string>
   <string name="group_talkativeness">Talkativeness</string>
+  <string name="slash_reload_desc">Reload system prompt, tool catalog and caches (no restart)</string>
   <string name="slash_help_desc">Show available commands (Help)</string>
   <string name="slash_sys_desc">Insert a system message (Sys) without triggering generation</string>
   <string name="slash_sys_hint">[name=display] [at=position] [text]</string>
