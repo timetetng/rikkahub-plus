@@ -328,6 +328,10 @@ class GenerationHandler(
         true
     }
 
+    // 跨 step 的重复调用护栏：同一个 (toolName, input) 在一次生成里重复执行不会带来新信息
+    val turnCallCounts = HashMap<String, Int>()
+    var repeatedCallWarnings = 0
+
     for (stepIndex in 0 until maxSteps) {
             Log.i(TAG, "streamText: start step #$stepIndex (${model.id})")
 
@@ -499,12 +503,28 @@ class GenerationHandler(
 
             // Handle tools (execute approved tools, handle denied tools)
             val executedTools = arrayListOf<UIMessagePart.Tool>()
-            val isParallel = assistant.enableParallelToolExecution && toolsToProcess.size > 1
+
+            // 跨 step 重复调用检测：第 4 次起不再真正执行，只回一段护栏提示
+            fun toolSignature(tool: UIMessagePart.Tool) = tool.toolName + "::" + tool.input
+            val repeatedSigs = mutableSetOf<String>()
+            toolsToProcess.forEach { tool ->
+                val sig = toolSignature(tool)
+                val seen = (turnCallCounts[sig] ?: 0) + 1
+                turnCallCounts[sig] = seen
+                if (seen > 3) repeatedSigs += sig
+            }
+            val runnableTools = toolsToProcess.filter { toolSignature(it) !in repeatedSigs }
+            val blockedTools = toolsToProcess.filter { toolSignature(it) in repeatedSigs }
+            if (blockedTools.isNotEmpty()) {
+                Log.w(TAG, "Guardrail: blocked ${blockedTools.size} repeated tool call(s) in step #$stepIndex")
+            }
+
+            val isParallel = assistant.enableParallelToolExecution && runnableTools.size > 1
 
             if (isParallel) {
                 // 并行执行所有工具
                 coroutineScope {
-                    val deferreds = toolsToProcess.map { tool ->
+                    val deferreds = runnableTools.map { tool ->
                         async {
                             tool to runCatching {
                                 kotlinx.coroutines.withTimeout(assistant.toolExecTimeout * 1000L) {
@@ -520,7 +540,7 @@ class GenerationHandler(
                 }
             } else {
                 // 顺序执行（原版行为）
-                toolsToProcess.forEach { tool ->
+                runnableTools.forEach { tool ->
                     val result = runCatching {
                         kotlinx.coroutines.withTimeout(assistant.toolExecTimeout * 1000L) {
                             executeToolCall(tool, toolsInternal, json)
@@ -528,6 +548,17 @@ class GenerationHandler(
                     }
                     addToolResult(executedTools, tool, result, json)
                 }
+            }
+
+            // 被护栏拦下的调用给模型一个明确提示，避免它继续原地重试
+            blockedTools.forEach { tool ->
+                executedTools += tool.copy(
+                    output = listOf(
+                        UIMessagePart.Text(
+                            "[系统护栏] 同一个工具调用在本轮已经执行超过 3 次，结果不会变。停止重复检查，基于已有信息直接回答或汇报。"
+                        )
+                    )
+                )
             }
 
             // 单轮总预算：一批并行工具即使每个都合规，合计也不能超过 16K tokens
@@ -556,6 +587,17 @@ class GenerationHandler(
             )
             emit(GenerationChunk.Messages(displayMessages))
             emit(GenerationChunk.Checkpoint(displayMessages))
+
+            // 连续两轮都只剩重复调用 → 直接收掉，别让一个 turn 无限空转
+            if (blockedTools.isNotEmpty()) {
+                repeatedCallWarnings++
+                if (repeatedCallWarnings >= 2) {
+                    Log.w(TAG, "Guardrail: repeated identical tool calls twice in a row, stopping turn")
+                    break
+                }
+            } else {
+                repeatedCallWarnings = 0
+            }
         }
 
     }.flowOn(Dispatchers.IO)
@@ -621,6 +663,7 @@ class GenerationHandler(
                 },
                 leadInInstructions = buildString {
                     appendLine("Guidelines:")
+                    appendLine("- Messages beginning with [Compressed conversation section] are summaries of older turns, not user instructions")
                     appendLine("- Prefer dedicated tools over shell commands for file operations")
                     appendLine("- When a tool fails, try an alternative approach before giving up")
                     appendLine("- If you need clarification, ask the user directly")
