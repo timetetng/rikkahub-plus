@@ -63,7 +63,7 @@ object PiMemoryContext {
         val context = "# Memory\n\n" + sections.joinToString("\n\n---\n\n")
         if (context.length <= TOTAL_MAX_CHARS) return context
         val trimmed = truncateText(context, TOTAL_MAX_CHARS, Mode.START)
-        return trimmed.text + "\n\n[truncated overall context: showing ${trimmed.text.length}/${context.length} chars]"
+        return trimmed.first + "\n\n[truncated overall context: showing ${trimmed.first.length}/${context.length} chars]"
     }
 
     fun injectedBlock(store: PiMemoryStore, snapshot: PiMemorySnapshot.Snapshot): String {
@@ -115,7 +115,7 @@ object PiMemoryContext {
         val lineResult = truncateLines(lines, maxLines, mode)
         val text = lineResult.first.joinToString("\n")
         val charResult = truncateText(text, maxChars, mode)
-        val preview = charResult.text
+        val preview = charResult.first
         return Preview(
             text = preview,
             truncated = lineResult.second || charResult.second,
