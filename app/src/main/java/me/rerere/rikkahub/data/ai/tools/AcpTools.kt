@@ -191,13 +191,28 @@ fun createAcpTools(
 
     val rule = Tool(
         name = "acp_rule",
-        description = "Record or list short principle-level rules that must survive context compression.",
+        description = """Record or list short principle-level rules that must survive context compression.
+            Use ONLY for instructions that must still apply after old messages are summarized, e.g. "always answer in Chinese" or "never write to /Download".
+            Do NOT store general memories, user preferences, or task notes here — use the memory tools instead.
+            action: add (default) | list | delete (needs id) | clear.
+            text: one principle, ≤300 chars."""
+            .trimIndent(),
         needsApproval = { false },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("text", buildJsonObject { put("type", "string") })
-                    put("action", buildJsonObject { put("type", "string") })
+                    put("text", buildJsonObject {
+                        put("type", "string")
+                        put("description", "Rule text, one principle, ≤300 chars. Required for add.")
+                    })
+                    put("action", buildJsonObject {
+                        put("type", "string")
+                        put("description", "add (default) to record, list to show all, delete to remove one by id, clear to remove all.")
+                    })
+                    put("id", buildJsonObject {
+                        put("type", "string")
+                        put("description", "Rule id (e.g. rule1). Required for delete.")
+                    })
                 },
                 required = emptyList(),
             )
@@ -206,11 +221,23 @@ fun createAcpTools(
             val obj = args.jsonObject
             val text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
             val action = obj["action"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "add" }
-            if (action == "list" || text.isBlank()) {
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            if (action == "list" || (action == "add" && text.isBlank())) {
                 val rules = acpRuntime.rules(conversationId)
                 return@Tool listOf(UIMessagePart.Text(
                     if (rules.isEmpty()) "no rules" else rules.joinToString("\n") { "${it.id}: ${it.text}" }
                 ))
+            }
+            when (action) {
+                "delete", "remove" -> {
+                    if (id.isBlank()) return@Tool listOf(UIMessagePart.Text("acp_rule: delete needs id, e.g. {\"action\":\"delete\",\"id\":\"rule1\"}"))
+                    val removed = acpRuntime.removeRule(conversationId, id)
+                    return@Tool listOf(UIMessagePart.Text(if (removed) "deleted $id" else "acp_rule: no rule $id"))
+                }
+                "clear" -> {
+                    val n = acpRuntime.clearRules(conversationId)
+                    return@Tool listOf(UIMessagePart.Text("cleared $n rules"))
+                }
             }
             acpRuntime.addRule(conversationId, text).fold(
                 onSuccess = { listOf(UIMessagePart.Text("recorded ${it.id}: ${it.text}")) },

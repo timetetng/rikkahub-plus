@@ -478,7 +478,7 @@ private suspend fun loadMcpFsCatalog(t: Target): String {
         appendLine("## mcpfs")
         appendLine("容器里的 MCP server 挂在 /mnt/mcp（只读）。直接运行脚本调用，不要要求把 schema 注入工具列表：")
         appendLine(body.lineSequence().take(40).joinToString("\n").take(6000))
-        append("调用：`/mnt/mcp/<server>/tools/<tool> --help` 看参数；`/mnt/mcp/search <关键词>` 搜工具。")
+        append("调用：用 env_exec 跑 `/mnt/mcp/<server>/tools/<tool> --help` 看参数，去掉 --help 即调用；例 `/mnt/mcp/github/tools/search_repositories --help`；`/mnt/mcp/search <关键词>` 搜工具。")
     }
 
     mcpCatalogSnapshot = McpCatalogSnapshot(now, t.label, text)

@@ -139,6 +139,20 @@ class AcpRuntime(
 
     fun rules(conversationId: Uuid): List<AcpRuleRecord> = store.load(conversationId).rules
 
+    fun removeRule(conversationId: Uuid, id: String): Boolean {
+        val state = store.load(conversationId)
+        if (state.rules.none { it.id == id }) return false
+        store.save(conversationId, state.copy(rules = state.rules.filterNot { it.id == id }))
+        return true
+    }
+
+    fun clearRules(conversationId: Uuid): Int {
+        val state = store.load(conversationId)
+        if (state.rules.isEmpty()) return 0
+        store.save(conversationId, state.copy(rules = emptyList()))
+        return state.rules.size
+    }
+
     fun status(conversationId: Uuid, messages: List<UIMessage>, config: AcpConfig): String {
         val initial = store.load(conversationId)
         val cores = AcpAdapter.toCores(messages)
