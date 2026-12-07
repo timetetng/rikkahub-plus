@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -113,6 +114,9 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getAssistantById
+import me.rerere.rikkahub.data.memory.PiMemoryPaths
+import me.rerere.rikkahub.data.memory.PiMemoryStore
+import me.rerere.rikkahub.data.memory.PiMemorySummary
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.getCurrentChatModel
 import me.rerere.rikkahub.data.files.FilesManager
@@ -315,7 +319,10 @@ class ChatService(
                 _isForeground.value = true
                 stopGenerationForeground()
             }
-            Lifecycle.Event.ON_STOP -> _isForeground.value = false
+            Lifecycle.Event.ON_STOP -> {
+                _isForeground.value = false
+                summarizeReferencedMemories()
+            }
             else -> {}
         }
     }
@@ -372,6 +379,74 @@ class ChatService(
 
     fun removeConversationReference(conversationId: Uuid) {
         sessions[conversationId]?.release()
+    }
+
+    /** 离开会话时补一次记忆摘要（等价 pi-memory 的 session_shutdown）。 */
+    fun summarizeMemoryOnLeave(conversationId: Uuid) {
+        if (sessions[conversationId]?.generationJob?.value?.isActive == true) return
+        val conversation = getConversationFlow(conversationId).value
+        appScope.launch(Dispatchers.IO) {
+            summarizeMemory(conversation, reason = "leave", minDelta = PiMemorySummary.MIN_MESSAGES)
+        }
+    }
+
+    /** App 切后台时，给所有还挂着的会话补摘要；没有新内容就跳过。 */
+    private fun summarizeReferencedMemories() {
+        sessions.keys.toList().forEach { id ->
+            if (sessions[id]?.generationJob?.value?.isActive == true) return@forEach
+            val conversation = getConversationFlow(id).value
+            appScope.launch(Dispatchers.IO) {
+                summarizeMemory(conversation, reason = "background", minDelta = PiMemorySummary.MIN_MESSAGES)
+            }
+        }
+    }
+
+    /**
+     * 自动摘要：每 N 轮或离开/切后台时，把决定、教训、备注、后续写进当天 daily 日志。
+     * 失败静默（只进 logcat），不打断聊天。
+     */
+    suspend fun summarizeMemory(
+        conversation: Conversation,
+        reason: String,
+        minDelta: Int = 0,
+    ) = withContext(Dispatchers.IO) {
+        runCatching {
+            val settings = settingsStore.settingsFlow.first()
+            val assistant = settings.getAssistantById(conversation.assistantId) ?: return@runCatching
+            if (!assistant.enableMemory || !assistant.enableAutoMemoryExtract) return@runCatching
+            val store = PiMemoryStore(PiMemoryPaths.dir(context, assistant))
+            val messages = conversation.currentMessages
+            val total = messages.count { it.role != MessageRole.SYSTEM }
+            val tag = conversation.id.toString().take(8)
+            val delta = if (minDelta > 0) minDelta else assistant.autoMemoryExtractInterval.coerceAtLeast(PiMemorySummary.MIN_MESSAGES)
+            if (!PiMemorySummary.shouldSummarize(store, tag, total, delta)) return@runCatching
+
+            val model = settings.findModelById(assistant.chatModelId, fallback = settings.chatModelId)
+                ?: return@runCatching
+            val provider = model.findProvider(settings.providers) ?: return@runCatching
+            val (transcript, truncated) = PiMemorySummary.transcript(messages)
+            if (transcript.isBlank()) return@runCatching
+
+            val providerHandler = providerManager.getProviderByType(provider)
+            val prompt = PiMemorySummary.buildPrompt(transcript, truncated, transcript.length)
+            val result = withTimeout(10_000) {
+                providerHandler.generateText(
+                    providerSetting = provider,
+                    messages = listOf(
+                        UIMessage.system(PiMemorySummary.systemPrompt),
+                        UIMessage.user(prompt),
+                    ),
+                    params = backgroundTextGenerationParams(model),
+                )
+            }
+            val summary = result.message.toText().trim()
+            if (summary.isBlank() || PiMemorySummary.isEmpty(summary)) return@runCatching
+            PiMemorySummary.append(store, summary, reason, tag)
+            PiMemorySummary.markDone(store, tag, total)
+            Logging.log(TAG, "memory summary written ($reason, $total messages)")
+        }.onFailure {
+            Logging.log(TAG, "memory summary failed: ${it.message}")
+        }
     }
 
     private fun launchWithConversationReference(
@@ -1563,6 +1638,9 @@ class ChatService(
             launchWithConversationReference(conversationId) {
                 generateSuggestion(conversationId, finalConversation)
             }
+            appScope.launch(Dispatchers.IO) {
+                summarizeMemory(finalConversation, reason = "turn")
+            }
         }
     }
 
@@ -2170,6 +2248,13 @@ class ChatService(
         keepRecentMessages: Int = 32
     ): Result<Unit> = runCatching {
         val settings = settingsStore.settingsFlow.first()
+        runCatching {
+            val assistant = settings.getAssistantById(conversation.assistantId) ?: return@runCatching
+            if (assistant.enableMemory) {
+                val store = PiMemoryStore(PiMemoryPaths.dir(context, assistant))
+                PiMemorySummary.appendHandoff(store, conversation.id.toString().take(8))
+            }
+        }
         val model = settings.findModelById(settings.compressModelId)
             ?: settings.getCurrentChatModel()
             ?: throw IllegalStateException("No model available for compression")

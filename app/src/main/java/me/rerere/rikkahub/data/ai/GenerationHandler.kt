@@ -45,7 +45,12 @@ import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.compression.toAcpConfig
 import me.rerere.rikkahub.data.ai.tools.ToolOutputBudget
-import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
+import me.rerere.rikkahub.data.memory.PiMemoryContext
+import me.rerere.rikkahub.data.memory.PiMemoryMigration
+import me.rerere.rikkahub.data.memory.PiMemoryPaths
+import me.rerere.rikkahub.data.memory.PiMemorySnapshot
+import me.rerere.rikkahub.data.memory.PiMemoryStore
+import me.rerere.rikkahub.data.memory.buildPiMemoryTools
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
@@ -236,6 +241,16 @@ class GenerationHandler(
                 }
                 append("</long_term_memory>")
                 appendLine()
+                if (assistant.enableMemory) {
+                    val store = PiMemoryStore(PiMemoryPaths.dir(context, assistant))
+                    PiMemoryMigration.migrateIfNeeded(store, memoryRepo, assistant)
+                    val block = PiMemoryContext.injectedBlock(store, PiMemorySnapshot.get(store))
+                    if (block.isNotBlank()) {
+                        appendLine()
+                        append(block)
+                        appendLine()
+                    }
+                }
                 appendLine("If you have nothing to say this turn, output exactly $SILENT_REPLY_MARKER and nothing else. It will be dropped before display and history.")
             },
             constraints = emptyList(),
@@ -263,22 +278,10 @@ class GenerationHandler(
     val toolsInternal = buildList {
         Log.i(TAG, "generateInternal: build tools($assistant)")
         if (assistant?.enableMemory == true) {
-            val memoryAssistantId = if (assistant.useGlobalMemory) {
-                MemoryRepository.GLOBAL_MEMORY_ID
-            } else {
-                assistant.id.toString()
-            }
-            buildMemoryTools(
-                json = json,
-                onCreation = { content ->
-                    memoryRepo.addMemory(memoryAssistantId, content)
-                },
-                onUpdate = { id, content ->
-                    memoryRepo.updateContent(id, content)
-                },
-                onDelete = { id ->
-                    memoryRepo.deleteMemory(id)
-                }
+            val store = PiMemoryStore(PiMemoryPaths.dir(context, assistant))
+            buildPiMemoryTools(
+                store = store,
+                sessionTag = conversationId?.toString()?.take(8) ?: "phone",
             ).let(this::addAll)
         }
         addAll(tools)
@@ -1125,13 +1128,7 @@ private fun buildUserContext(
 ): String {
     val contextMap = linkedMapOf<String, String>()
 
-    // 对标 CC getUserContext: claudeMd (CLAUDE.md content)
-    if (assistant.enableMemory && memories.isNotEmpty()) {
-        val memoryText = memories.joinToString("\n") { memory ->
-            "- ${memory.content.take(200)}"
-        }
-        contextMap["memories"] = memoryText
-    }
+    // 原生 DB 记忆不再注入；长期记忆走 pi-memory 文件（MEMORY.md / daily / scratchpad）。
 
     // 对标 CC getUserContext: currentDate
     contextMap["currentDate"] = "Today's date is ${java.time.LocalDate.now()}."
@@ -1246,6 +1243,7 @@ private fun buildMemoryListing(dirPath: String, exclude: String?): String {
     if (!dir.isDirectory) return ""
     val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".md", ignoreCase = true) }
         ?.filter { it.name != exclude }
+        ?.filter { it.name != PiMemoryPaths.LONG_TERM && it.name != PiMemoryPaths.SCRATCHPAD }
         ?.sortedWith(compareByDescending<java.io.File> { it.lastModified() }.thenBy { it.name })
         ?: return ""
     if (files.isEmpty()) return ""

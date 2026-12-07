@@ -102,7 +102,8 @@ class ChatVM(
 
     override fun onCleared() {
         super.onCleared()
-        // 移除对话引用
+        // 离开会话：补一次记忆摘要，再移除引用
+        chatService.summarizeMemoryOnLeave(_conversationId)
         chatService.removeConversationReference(_conversationId)
     }
 

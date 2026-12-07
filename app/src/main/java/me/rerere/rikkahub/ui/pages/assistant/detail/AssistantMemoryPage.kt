@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
@@ -45,6 +46,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemory
+import me.rerere.rikkahub.data.memory.PiMemoryPaths
+import me.rerere.rikkahub.data.memory.PiMemoryStore
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
@@ -111,6 +114,12 @@ private fun AssistantMemoryContent(
         }
     }
     var pendingDeleteMemory by remember { mutableStateOf<AssistantMemory?>(null) }
+    val context = LocalContext.current
+    val fileMemory = remember(assistant.id, assistant.enableMemory, assistant.useGlobalMemory) {
+        if (!assistant.enableMemory) null else runCatching {
+            PiMemoryStore(PiMemoryPaths.dir(context, assistant)).inventory()
+        }.getOrNull()
+    }
 
     // 记忆对话框
     memoryDialogState.EditStateContent { memory, update ->
@@ -207,6 +216,16 @@ private fun AssistantMemoryContent(
                 }
             )
             item(
+                headlineContent = { Text("文件记忆（pi-memory）") },
+                supportingContent = {
+                    Text(
+                        text = fileMemory?.let {
+                            "MEMORY.md ${it.longTermChars} 字符 · 待办 ${it.scratchpadOpen} 项 · 日志 ${it.dailyCount} 天\n${it.dir}"
+                        } ?: "开启上方「记忆」后生效。长期记忆、每日日志和 scratchpad 都存在这个目录。"
+                    )
+                }
+            )
+            item(
                 headlineContent = { Text(stringResource(R.string.assistant_page_recent_chats)) },
                 supportingContent = {
                     Text(
@@ -254,7 +273,7 @@ private fun AssistantMemoryContent(
                 .padding(horizontal = 8.dp)
         ) {
             Text(
-                text = stringResource(R.string.assistant_page_manage_memory_title),
+                text = stringResource(R.string.assistant_page_manage_memory_title) + " · 旧版（已停用注入）",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier
                     .padding(bottom = 8.dp)
