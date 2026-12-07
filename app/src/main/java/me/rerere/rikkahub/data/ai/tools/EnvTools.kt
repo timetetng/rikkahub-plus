@@ -438,7 +438,54 @@ private fun looksLikeWait(command: String): Boolean {
     return c.contains("sleep ") && (c.contains("while ") || c.contains("for "))
 }
 
-fun createEnvTools(
+private data class McpCatalogSnapshot(
+    val at: Long = 0L,
+    val key: String = "",
+    val text: String = "",
+)
+
+private const val MCP_CATALOG_TTL_MS = 10_000L
+
+@Volatile
+private var mcpCatalogSnapshot = McpCatalogSnapshot()
+
+/**
+ * 扫一遍容器里的 /mnt/mcp，生成紧凑目录（server + 工具名）。
+ * 10 秒缓存：挂载变化下一轮对话就能看到，同时避免每轮都起 subprocess。
+ * 失败/未挂载返回空串，不打扰正常对话。
+ */
+private suspend fun loadMcpFsCatalog(t: Target): String {
+    val now = System.currentTimeMillis()
+    val cached = mcpCatalogSnapshot
+    if (cached.key == t.label && now - cached.at < MCP_CATALOG_TTL_MS) return cached.text
+
+    val script = """
+        for d in /mnt/mcp/*/; do
+          [ -d "${'$'}d/tools" ] || continue
+          n=${'$'}{d%/}; n=${'$'}{n##*/}
+          cnt=${'$'}(ls "${'$'}d/tools" 2>/dev/null | wc -l)
+          names=${'$'}(ls "${'$'}d/tools" 2>/dev/null | tr '\n' ' ')
+          echo "- ${'$'}n (${'$'}cnt): ${'$'}names"
+        done
+    """.trimIndent()
+
+    val body = runCatching {
+        val res = runInTarget(t, script, 8L, 64 * 1024)
+        if (res.exitCode == 0) res.stdout.trim() else ""
+    }.getOrDefault("")
+
+    val text = if (body.isBlank()) "" else buildString {
+        appendLine("## mcpfs")
+        appendLine("容器里的 MCP server 挂在 /mnt/mcp（只读）。直接运行脚本调用，不要要求把 schema 注入工具列表：")
+        appendLine(body.lineSequence().take(40).joinToString("\n").take(6000))
+        append("调用：`/mnt/mcp/<server>/tools/<tool> --help` 看参数；`/mnt/mcp/search <关键词>` 搜工具。")
+    }
+
+    mcpCatalogSnapshot = McpCatalogSnapshot(now, t.label, text)
+    return text
+}
+
+suspend fun createEnvTools(
     context: Context,
     target: String,
     cwd: String,
@@ -449,6 +496,10 @@ fun createEnvTools(
     val cfgTarget = target.ifBlank { "arch" }
     val cfgCwd = cwd.ifBlank { "/root" }
     val defTimeout = if (defaultTimeout in 5..MAX_TIMEOUT_SEC.toInt()) defaultTimeout.toLong() else 60L
+
+    // 目录快照随工具构建刷新（每个生成轮次一次）；非容器目标没有 /mnt/mcp
+    val catalogTarget = resolveTarget(null, cfgTarget)
+    val mcpCatalog = if (catalogTarget.isContainer) loadMcpFsCatalog(catalogTarget) else ""
 
     /** 读目标里的文件（base64，逐字节精确） */
     suspend fun readRaw(t: Target, pathArg: String, timeoutSec: Long): Pair<Long, String> {
@@ -673,6 +724,7 @@ fun createEnvTools(
             Calls issued in the same assistant turn do not run in order: to write a file and then
             read it, do the read in a later turn or use the codemode tool (a synchronous script).
         """.trimIndent().replace("\n", " "),
+        systemPrompt = { _, _ -> mcpCatalog },
         needsApproval = { false },
         parameters = {
             InputSchema.Obj(
