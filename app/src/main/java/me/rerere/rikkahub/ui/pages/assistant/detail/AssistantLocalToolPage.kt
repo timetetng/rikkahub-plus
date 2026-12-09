@@ -198,7 +198,7 @@ private fun AssistantLocalToolContent(
             )
             item(
                 headlineContent = { Text("总工具调用轮数上限") },
-                supportingContent = { Text("整个对话AI调工具的总次数上限，默认256") },
+                supportingContent = { Text("整个对话AI调工具的总次数上限，默认96") },
                 trailingContent = {
                     OutlinedTextField(
                         value = assistant.totalStepsLimit.toString(),

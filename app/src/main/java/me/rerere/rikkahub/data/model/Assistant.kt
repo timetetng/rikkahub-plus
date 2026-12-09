@@ -71,7 +71,7 @@ data class Assistant(
     val presetId: Uuid? = null,                         // 引用的全局预设 ID（tavernMode 开启时生效；null = 用内置默认预设）
     val enableParallelToolExecution: Boolean = true,    // 并行执行多个工具调用
     val toolRecurringLimit: Int = 8,                    // 单批同工具调用上限
-    val totalStepsLimit: Int = 256,                     // 总工具调用轮数上限
+    val totalStepsLimit: Int = 96,                      // 总工具调用轮数上限
     val toolExecTimeout: Int = 120,                     // 单工具执行超时(秒)
     val jsTimeout: Int = 15,                            // JavaScript引擎超时(秒)
     val shellTimeout: Int = 60,                         // Shell命令超时(秒)
