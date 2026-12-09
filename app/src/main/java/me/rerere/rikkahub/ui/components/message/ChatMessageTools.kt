@@ -96,6 +96,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.ui.components.message.tools.RichToolPreview
+import me.rerere.rikkahub.ui.components.message.tools.SmartJsonPreview
+import me.rerere.rikkahub.ui.components.message.tools.buildRichPreview
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
@@ -734,12 +737,17 @@ private fun ToolCallPreviewSheet(
     val isMemoryOperation = toolName == ToolNames.MEMORY &&
         memoryAction in listOf(MemoryActions.CREATE, MemoryActions.EDIT)
     val memoryId = (content as? JsonObject)?.get("id")?.jsonPrimitiveOrNull?.intOrNull
+    val richPreview = remember(toolName, arguments, content, output) {
+        buildRichPreview(toolName, arguments, content, output)
+    }
 
     ModalBottomSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         onDismissRequest = onDismissRequest,
         content = {
             when {
+                richPreview != null -> RichToolPreview(richPreview)
+
                 content == null -> GenericToolPreview(
                     toolName = toolName,
                     arguments = arguments,
@@ -957,11 +965,7 @@ private fun GenericToolPreview(
                 Text(stringResource(R.string.chat_message_tool_call_label, toolName))
             }
         ) {
-            HighlightCodeBlock(
-                code = JsonInstantPretty.encodeToString(arguments),
-                language = "json",
-                style = TextStyle(fontSize = 10.sp, lineHeight = 12.sp)
-            )
+            SmartJsonPreview(arguments)
         }
         if (output.isNotEmpty()) {
             FormItem(
@@ -969,18 +973,26 @@ private fun GenericToolPreview(
                     Text(stringResource(R.string.chat_message_tool_call_result))
                 }
             ) {
+                val parsedTexts = remember(output) {
+                    output.filterIsInstance<UIMessagePart.Text>().associate { part ->
+                        part.text to runCatching { JsonInstant.parseToJsonElement(part.text) }.getOrNull()
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     output.fastForEach { part ->
                         when (part) {
-                            is UIMessagePart.Text -> HighlightCodeBlock(
-                                code = runCatching {
-                                    JsonInstantPretty.encodeToString(
-                                        JsonInstant.parseToJsonElement(part.text)
+                            is UIMessagePart.Text -> {
+                                val parsed = parsedTexts[part.text]
+                                if (parsed != null) {
+                                    SmartJsonPreview(parsed)
+                                } else {
+                                    HighlightCodeBlock(
+                                        code = part.text,
+                                        language = "plaintext",
+                                        style = TextStyle(fontSize = 11.sp, lineHeight = 15.sp)
                                     )
-                                }.getOrElse { part.text },
-                                language = "json",
-                                style = TextStyle(fontSize = 10.sp, lineHeight = 12.sp)
-                            )
+                                }
+                            }
 
                             is UIMessagePart.Image -> ZoomableAsyncImage(
                                 model = part.url,
