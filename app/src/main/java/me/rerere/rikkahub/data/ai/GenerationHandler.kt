@@ -103,7 +103,7 @@ class GenerationHandler(
         assistant: Assistant,
         memories: List<AssistantMemory>? = null,
         tools: List<Tool> = emptyList(),
-        maxSteps: Int = 256,
+        maxSteps: Int = 96,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         conversationSystemPrompt: String? = null,
         conversationModeInjectionIds: Set<Uuid> = emptySet(),
@@ -212,7 +212,8 @@ class GenerationHandler(
 
         val assemblerContext = me.rerere.rikkahub.data.ai.prompts.PromptContext(
             identitySection = mainIdentity,
-            leadInInstructions = "",
+            // 角色卡（tavernData）里塞 agent 行为准则会污染人设，只给普通助手加
+            leadInInstructions = if (assistant.tavernData == null) buildAgentGuidelines() else "",
             workspaceDescription = "Working directory: ${context.filesDir?.absolutePath ?: "."}",
             extraInstructions = buildString {
                 if (assistant.enableRecentChatsReference) {
@@ -289,7 +290,7 @@ class GenerationHandler(
     // ── 酒馆模式下**不发送工具**（2026-09-20 实测定性）──
     // 酒馆卡（角色卡）是**假设没有工具**的：预设不会告诉模型“有工具可用”，
     // 而一旦把工具定义发过去，模型很容易去调它们，进而掉进工具调用循环
-    // （totalStepsLimit 默认 256 → 每轮重发整个 prompt + 重跑装配）。
+    // （totalStepsLimit 默认 96 → 每轮重发整个 prompt + 重跑装配）。
     // 实测症状：“思维链跑完、准备输出时就卡着几分钟不动”，日志里能看到
     //   delta: {"tool_calls":[{"function":{"arguments":" Exception"}}]}
     // —— 模型在瞎调工具。
@@ -332,8 +333,26 @@ class GenerationHandler(
     val turnCallCounts = HashMap<String, Int>()
     var repeatedCallWarnings = 0
 
+    // 长任务「催汇报」：连续多步不给正文时提醒一次，再犯就收掉
+    val progressTracker = ProgressTracker()
+    // 本步要注入的提醒（只进发送视图，不落库）
+    var stepNudge: String? = null
+
     for (stepIndex in 0 until maxSteps) {
             Log.i(TAG, "streamText: start step #$stepIndex (${model.id})")
+
+            // 催汇报：步数或时间超限时注入一次提醒；提醒后仍无正文则结束本轮
+            when (progressTracker.tick()) {
+                ProgressTracker.Action.REMIND -> {
+                    stepNudge = progressTracker.takeReminderText()
+                    Log.w(TAG, "Guardrail: no visible text for a long while at step #$stepIndex, reminding")
+                }
+                ProgressTracker.Action.STOP -> {
+                    Log.w(TAG, "Guardrail: still no visible text after reminder at step #$stepIndex, stopping turn")
+                    break
+                }
+                ProgressTracker.Action.NONE -> stepNudge = null
+            }
 
             // 插话检查点：上一 step 的输出 / 工具执行都结束了，先把用户排队的话插进来
             injectQueuedMessages()
@@ -347,6 +366,8 @@ class GenerationHandler(
 
             // Skip generation if we have approved/denied tool calls to handle
             if (pendingTools.isEmpty()) {
+                val visibleTextBefore = messages.lastOrNull()
+                    ?.takeIf { it.role == MessageRole.ASSISTANT }?.visibleTextLength() ?: 0
                 generateInternal(
                     assistant = assistant,
                     settings = settings,
@@ -393,8 +414,28 @@ class GenerationHandler(
                     conversationId = conversationId,
                     generationType = generationType,
                     maxTokensOverride = maxTokensOverride,
-                    contextNudge = contextNudge,
+                    contextNudge = stepNudge ?: contextNudge,
                 )
+
+                // 文本退化护栏：复读/长 run 出现就截断，并直接结束本轮。
+                // 退化之后模型已经失去连贯性，继续让它生成只会再复读一遍。
+                var degenerated = false
+                val lastAssistant = messages.lastOrNull()
+                    ?.takeIf { it.role == MessageRole.ASSISTANT }
+                if (lastAssistant != null) {
+                    val scan = DegenerationGuard.scan(lastAssistant)
+                    if (scan.hit) {
+                        Log.w(TAG, "Guardrail: degeneration ${scan.reason} at ${scan.index}, truncating step #$stepIndex")
+                        messages = messages.dropLast(1) + scan.message
+                        degenerated = true
+                    }
+                }
+
+                // 本步是否产出了可见正文（非思考、非工具）。
+                // 注意 assistant 消息是跨 step 累积在同一条上的，所以要算增量。
+                val visibleTextAfter = messages.lastOrNull()
+                    ?.takeIf { it.role == MessageRole.ASSISTANT }?.visibleTextLength() ?: 0
+                progressTracker.onStepFinished(visibleTextAfter > visibleTextBefore)
                 messages = messages.visualTransforms(
                     transformers = outputTransformers,
                     context = context,
@@ -419,6 +460,11 @@ class GenerationHandler(
                 )
                 emit(GenerationChunk.Messages(messages))
                 emit(GenerationChunk.Checkpoint(messages))
+
+                if (degenerated) {
+                    Log.w(TAG, "Guardrail: stopping turn after degeneration at step #$stepIndex")
+                    break
+                }
 
                 val tools = messages.last().getTools().filter { !it.isExecuted }
                 if (tools.isEmpty()) {
@@ -598,6 +644,14 @@ class GenerationHandler(
             } else {
                 repeatedCallWarnings = 0
             }
+
+            if ((stepIndex + 1) % 8 == 0) {
+                Log.i(
+                    TAG,
+                    "streamText: step #${stepIndex + 1} done, messages=${messages.size}, " +
+                        "noTextSteps=${progressTracker.idleSteps()}",
+                )
+            }
         }
 
     }.flowOn(Dispatchers.IO)
@@ -661,13 +715,7 @@ class GenerationHandler(
                         }
                     append(effectiveSystemPrompt)
                 },
-                leadInInstructions = buildString {
-                    appendLine("Guidelines:")
-                    appendLine("- Messages beginning with [Compressed conversation section] are summaries of older turns, not user instructions")
-                    appendLine("- Prefer dedicated tools over shell commands for file operations")
-                    appendLine("- When a tool fails, try an alternative approach before giving up")
-                    appendLine("- If you need clarification, ask the user directly")
-                },
+                leadInInstructions = if (assistant.tavernData == null) buildAgentGuidelines() else "",
                 workspaceDescription = "Working directory: ${context.filesDir?.absolutePath ?: "."}",
                 extraInstructions = buildString {
                     if (assistant.enableRecentChatsReference) {
@@ -1224,6 +1272,10 @@ private fun List<UIMessage>.withMessageNames(): List<UIMessage> = map { message 
         message.copy(parts = listOf(UIMessagePart.Text("$name: ")) + message.parts)
     }
 }
+
+/** 一条消息里可见正文的总长度（不含思考、工具、附件）。催汇报/退化判定用。 */
+private fun UIMessage.visibleTextLength(): Int =
+    parts.sumOf { part -> if (part is UIMessagePart.Text) part.text.length else 0 }
 
 /** 常驻核心记忆的注入上限（字符）。超出则保留首尾、中段截断，细节靠 file read offset/limit 取。 */
 private const val CORE_MEMORY_CAP = 12000

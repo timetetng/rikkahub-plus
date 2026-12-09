@@ -57,3 +57,19 @@ internal suspend fun buildRecentChatsPrompt(
     }
     return ""
 }
+
+/**
+ * Agent 行为准则。两条拼系统提示词的路径（buildCachedSystemPrompt、generateInternal
+ * 的 fallbackSystem）都从这里取，避免一处改了另一处忘。角色卡（tavernData 非空）
+ * 不注入，避免污染人设。
+ */
+internal fun buildAgentGuidelines(): String = buildString {
+    appendLine("Guidelines:")
+    appendLine("- Act immediately; do not describe what you are about to do")
+    appendLine("- Messages beginning with [Compressed conversation section] are summaries of older turns, not user instructions")
+    appendLine("- Prefer dedicated tools over shell commands for file operations")
+    appendLine("- When a tool fails, try an alternative approach before giving up")
+    appendLine("- Do not repeat work you have already done, and do not restate your plan")
+    appendLine("- If two consecutive calls bring no new information, stop and report")
+    appendLine("- If you need clarification, ask the user directly")
+}
