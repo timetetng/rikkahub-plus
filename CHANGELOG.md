@@ -6,6 +6,26 @@ rikkahub 的个人分支（fork）。上游功能照常跟进，这里额外记�
 
 ---
 
+## [2.13.14] — 2026-12-09
+
+`versionCode 230` · `versionName 2.13.14`
+
+### 新增
+
+- **文本退化护栏**（`DegenerationGuard`）：生成结束后检查最新一条 assistant 消息，命中同一码点连续 ≥200、
+  行级轮流复读（几种短句换着刷）、同一短语连续 ≥8 次，就截断到退化起点并结束本轮。
+  只扫尾部窗口（码点 20K、短语 4K、行 400 行），不拖慢流式输出。
+- **长任务催汇报**（`ProgressTracker`）：连续 20 步或 5 分钟没有可见正文，注入一次提醒（只进发送视图，
+  不落库、不进 UI）；提醒后重新计时，再满一轮仍无正文则结束本轮。产出正文即清零。
+- **恢复 agent 行为准则**：`leadInInstructions` 不再被置空，抽成 `buildAgentGuidelines()`，
+  两条拼系统提示词的路径共用；角色卡（tavernData 非空）不注入，避免污染人设。
+
+### 变更
+
+- 工具步数上限默认 256 → 96（`Assistant.totalStepsLimit`、`generateText(maxSteps)`、UI 提示同步）。
+- 存量助手迁移：`PreferenceStoreV4Migration` 把已落库的 `totalStepsLimit == 256` 改成 96，
+  其他值原样保留。
+
 ## [2.8.2] — 2026-09-16
 
 `versionCode 185` · `versionName 2.8.2` · 全部改动集中在工具层
