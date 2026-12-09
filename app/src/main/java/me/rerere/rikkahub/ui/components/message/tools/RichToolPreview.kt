@@ -11,6 +11,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,11 +21,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.highlight.LocalCodeHighlighter
 import me.rerere.rikkahub.ui.components.richtext.DiffAddedColor
 import me.rerere.rikkahub.ui.components.richtext.DiffRemovedColor
 import me.rerere.rikkahub.ui.components.richtext.DiffView
@@ -65,6 +70,21 @@ internal sealed interface RichPreview {
 }
 
 private val PREVIEW_TEXT_STYLE = TextStyle(fontSize = 11.sp, lineHeight = 15.sp)
+
+/**
+ * 未知语言的文本按内容自动识别: 识别得出就用识别结果, 否则保留 [fallback]。
+ * 识别的语言同时作为代码块标题展示, 让读者知道是按什么解析的。
+ */
+@Composable
+private fun autoLanguage(code: String, fallback: String = "plaintext"): String {
+    if (fallback != "plaintext") return fallback
+    val highlighter = LocalCodeHighlighter.current
+    // 逐个语法打分不便宜, 放到后台算, 先按 fallback 渲染
+    val detected by produceState(initialValue = fallback, code, highlighter) {
+        value = withContext(Dispatchers.Default) { highlighter.detect(code) } ?: fallback
+    }
+    return detected
+}
 
 /** 解析工具调用对应的结构化预览, 认不出返回 null */
 internal fun buildRichPreview(
@@ -321,7 +341,7 @@ private fun CommandBody(preview: RichPreview.Command) {
             PreviewSectionLabel("stdout")
             HighlightCodeBlock(
                 code = preview.stdout,
-                language = "plaintext",
+                language = autoLanguage(preview.stdout),
                 style = PREVIEW_TEXT_STYLE,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -330,7 +350,7 @@ private fun CommandBody(preview: RichPreview.Command) {
             PreviewSectionLabel("stderr", isError = true)
             HighlightCodeBlock(
                 code = preview.stderr,
-                language = "plaintext",
+                language = autoLanguage(preview.stderr),
                 style = PREVIEW_TEXT_STYLE,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -368,7 +388,7 @@ private fun CodeBody(preview: RichPreview.Code) {
         } else {
             HighlightCodeBlock(
                 code = preview.code,
-                language = preview.language,
+                language = autoLanguage(preview.code, preview.language),
                 style = PREVIEW_TEXT_STYLE,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -442,9 +462,10 @@ internal fun SmartJsonPreview(element: JsonElement) {
             when {
                 text != null && (text.contains('\n') || text.length > 120) -> {
                     PreviewSectionLabel(key)
+                    val fieldLanguage = languageForField(key, pathHint)
                     HighlightCodeBlock(
                         code = text,
-                        language = languageForField(key, pathHint),
+                        language = if (fieldLanguage == "plaintext") autoLanguage(text) else fieldLanguage,
                         style = PREVIEW_TEXT_STYLE,
                         modifier = Modifier.fillMaxWidth(),
                     )

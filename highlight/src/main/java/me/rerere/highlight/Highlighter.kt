@@ -37,6 +37,9 @@ class CodeHighlighter {
     }
 
     fun supports(language: String): Boolean = engine.supports(language)
+
+    /** Best guessing registered language for [code], or null when no grammar clearly matches. */
+    fun detect(code: String): String? = engine.detect(code)
 }
 
 @Composable

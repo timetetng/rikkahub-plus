@@ -45,6 +45,27 @@ internal class HighlightEngine(languages: List<Language>) {
         compiledRoots.getOrPut(language.name) { ModeCompiler(language).compile() }
     }
 
+    /**
+     * Best scoring registered language for [code], mirroring `highlightAuto()` over every grammar.
+     *
+     * Returns null when nothing scores, when several languages tie for the top score (the sample
+     * does not distinguish them, so a guess would be misleading), or when [code] exceeds
+     * [maxLength].
+     */
+    fun detect(code: String, maxLength: Int = MAX_DETECT_LENGTH): String? {
+        if (code.isBlank() || code.length > maxLength) return null
+        val scored = languagesByAlias.values.distinct()
+            .mapNotNull { language ->
+                val run = Run(language).highlight(code, ignoreIllegals = false, continuation = null)
+                if (run.relevance > 0.0) language.aliases.first() to run.relevance else null
+            }
+            .sortedByDescending { it.second }
+        val best = scored.firstOrNull() ?: return null
+        val runnerUp = scored.getOrNull(1)
+        if (runnerUp != null && runnerUp.second == best.second) return null
+        return best.first
+    }
+
     /** A mode on the highlighting stack, replacing the prototype-linked objects used upstream. */
     private class Frame(val mode: Mode, val parent: Frame?)
 
@@ -432,5 +453,6 @@ internal class HighlightEngine(languages: List<Language>) {
     private companion object {
         const val MAX_KEYWORD_HITS = 7
         const val MAX_ITERATIONS = 100_000
+        const val MAX_DETECT_LENGTH = 4096
     }
 }
