@@ -46,24 +46,35 @@ internal class HighlightEngine(languages: List<Language>) {
     }
 
     /**
-     * Best scoring registered language for [code], mirroring `highlightAuto()` over every grammar.
+     * Best scoring language among [candidates] for [code], mirroring `highlightAuto()`.
      *
-     * Returns null when nothing scores, when several languages tie for the top score (the sample
-     * does not distinguish them, so a guess would be misleading), or when [code] exceeds
-     * [maxLength].
+     * `highlightAuto()` runs over every grammar and is easily won by key/value grammars such as
+     * properties or ini, which match `key = value` lines in almost any source. Detection is
+     * therefore limited to the languages [candidates] lists, which is what a reader of code output
+     * would expect.
+     *
+     * Returns null when nothing scores, when the sample is too long, or when the top score is
+     * shared — a tie means the sample does not distinguish the candidates, so a guess would be
+     * misleading. Candidates are returned by their first alias.
      */
-    fun detect(code: String, maxLength: Int = MAX_DETECT_LENGTH): String? {
+    fun detect(
+        code: String,
+        candidates: List<String>,
+        maxLength: Int = MAX_DETECT_LENGTH,
+    ): String? {
         if (code.isBlank() || code.length > maxLength) return null
-        val scored = languagesByAlias.values.distinct()
+        val scored = candidates
+            .mapNotNull { name -> languagesByAlias[name.trim().lowercase()] }
+            .distinct()
             .mapNotNull { language ->
                 val run = Run(language).highlight(code, ignoreIllegals = false, continuation = null)
-                if (run.relevance > 0.0) language.aliases.first() to run.relevance else null
+                if (run.relevance > 0.0) language to run.relevance else null
             }
             .sortedByDescending { it.second }
         val best = scored.firstOrNull() ?: return null
         val runnerUp = scored.getOrNull(1)
         if (runnerUp != null && runnerUp.second == best.second) return null
-        return best.first
+        return best.first.aliases.first()
     }
 
     /** A mode on the highlighting stack, replacing the prototype-linked objects used upstream. */

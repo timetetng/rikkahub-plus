@@ -41,6 +41,34 @@ class CodeHighlighterTest {
     }
 
     @Test
+    fun `detects common code in a shell output sample`() {
+        val python = """"""
+            import asyncio
+
+            async def fetch(code: str, limit: int = 240) -> list[dict]:
+                await asyncio.sleep(0)
+                return [{"code": code, "limit": limit}]
+        """""".trimIndent()
+        assertEquals("python", highlighter.detect(python))
+
+        val kotlin = """"""
+            fun total(xs: List<Int>): Int {
+                var sum = 0
+                for (x in xs) {
+                    sum += x
+                }
+                return sum
+            }
+        """""".trimIndent()
+        assertEquals("kotlin", highlighter.detect(kotlin))
+    }
+
+    @Test
+    fun `leaves prose undetected`() {
+        assertEquals(null, highlighter.detect("开始构建，共 3 个任务，预计耗时 2 分钟"))
+    }
+
+    @Test
     fun `resolves an alias regardless of case and padding`() {
         assertTrue(highlighter.supports(" GoLang "))
         assertToken(highlighter.highlight("package main", " GoLang "), "package", "keyword")

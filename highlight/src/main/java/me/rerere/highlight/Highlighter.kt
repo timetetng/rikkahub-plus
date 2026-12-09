@@ -38,8 +38,22 @@ class CodeHighlighter {
 
     fun supports(language: String): Boolean = engine.supports(language)
 
-    /** Best guessing registered language for [code], or null when no grammar clearly matches. */
-    fun detect(code: String): String? = engine.detect(code)
+    /**
+     * Best guessing language for [code] among [candidates], or null when none clearly matches.
+     *
+     * The default candidates are the languages code output realistically contains; grammars such
+     * as properties or ini are left out because their `key = value` modes score on almost any
+     * source and would win every guess.
+     */
+    fun detect(code: String, candidates: List<String> = DEFAULT_DETECT_CANDIDATES): String? =
+        engine.detect(code, candidates)
+
+    companion object {
+        val DEFAULT_DETECT_CANDIDATES: List<String> = listOf(
+            "python", "kotlin", "java", "javascript", "typescript", "json", "bash", "xml",
+            "yaml", "sql", "c", "cpp", "go", "rust", "css", "diff", "dockerfile",
+        )
+    }
 }
 
 @Composable
