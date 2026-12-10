@@ -76,18 +76,20 @@ class AcpRuntimeForkTest {
             sourceId,
             store.load(sourceId).copy(
                 blocks = listOf(
+                    // b1 跨过分叉点：它的摘要包含分叉点之后的内容
                     AcpBlock(
                         blockId = "b1",
                         summary = "summary-1",
-                        effectiveMessageIds = listOf(coreIds(all[0])),
-                        directMessageIds = listOf(coreIds(all[0])),
+                        effectiveMessageIds = listOf(coreIds(all[0]), coreIds(all[2])),
+                        directMessageIds = listOf(coreIds(all[0]), coreIds(all[2])),
                     ),
+                    // b2 自身只覆盖分叉点内的消息，但依赖已被丢弃的 b1，也要一起丢
                     AcpBlock(
                         blockId = "b2",
                         summary = "summary-2",
                         tier = 2,
-                        effectiveMessageIds = listOf(coreIds(all[0]), coreIds(all[2])),
-                        directMessageIds = listOf(coreIds(all[2])),
+                        effectiveMessageIds = listOf(coreIds(all[0])),
+                        directMessageIds = listOf(coreIds(all[0])),
                         directBlockIds = listOf("b1"),
                     ),
                 ),
