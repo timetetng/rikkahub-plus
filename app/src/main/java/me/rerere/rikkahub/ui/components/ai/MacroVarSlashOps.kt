@@ -18,6 +18,25 @@ enum class SlashVarOp {
     LIST,
 }
 
+/** 变量命令的提示文案；抽出来是为了不依赖 Context 也能测语义。 */
+class SlashVarMessages(
+    val unset: String,
+    val deleted: (String) -> String,
+    val empty: String,
+    val listPrefix: String,
+    val separator: String,
+) {
+    companion object {
+        fun from(context: Context) = SlashVarMessages(
+            unset = context.getString(R.string.slash_var_unset),
+            deleted = { name -> context.getString(R.string.slash_var_deleted, name) },
+            empty = context.getString(R.string.slash_var_empty),
+            listPrefix = context.getString(R.string.slash_var_list_prefix),
+            separator = context.getString(R.string.slash_field_sep),
+        )
+    }
+}
+
 /**
  * 应用变量命令到 Settings 快照。
  *
@@ -37,6 +56,16 @@ fun applyMacroVarSlash(
     name: String,
     value: String,
     chatKey: String,
+): Pair<Settings, String> =
+    applyMacroVarSlash(SlashVarMessages.from(context), settings, op, name, value, chatKey)
+
+fun applyMacroVarSlash(
+    messages: SlashVarMessages,
+    settings: Settings,
+    op: SlashVarOp,
+    name: String,
+    value: String,
+    chatKey: String,
 ): Pair<Settings, String> {
     val chatVars = settings.macroChatVariables.toMutableMap()
     val chat = chatVars[chatKey]?.toMutableMap() ?: mutableMapOf()
@@ -51,7 +80,7 @@ fun applyMacroVarSlash(
             "$name = $value"
         }
 
-        SlashVarOp.GET -> current() ?: context.getString(R.string.slash_var_unset)
+        SlashVarOp.GET -> current() ?: messages.unset
 
         SlashVarOp.ADD -> {
             // 官方 Number() 语义：小数也按数值相加（10.5+1.5=12），结果整数时去掉 .0
@@ -83,14 +112,14 @@ fun applyMacroVarSlash(
 
         SlashVarOp.FLUSH -> {
             store().remove(name)
-            context.getString(R.string.slash_var_deleted, name)
+            messages.deleted(name)
         }
 
         SlashVarOp.LIST -> {
             if (chat.isEmpty()) {
-                context.getString(R.string.slash_var_empty)
+                messages.empty
             } else {
-                context.getString(R.string.slash_var_list_prefix) + chat.entries.joinToString(context.getString(R.string.slash_field_sep)) { "${it.key}=${it.value}" }
+                messages.listPrefix + chat.entries.joinToString(messages.separator) { "${it.key}=${it.value}" }
             }
         }
     }

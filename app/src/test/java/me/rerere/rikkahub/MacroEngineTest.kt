@@ -295,7 +295,7 @@ class MacroEngineTest {
         assertEquals("", e.substitute("{{.missing}}", c))
         assertEquals("", e.substitute("{{.name = 小明}}", c))
         assertEquals("小明", e.substitute("{{.name}}", c))
-        assertEquals("9", e.substitute("{{$g = 9}}{{$g}}", c))
+        assertEquals("9", e.substitute("{{\$g = 9}}{{\$g}}", c))
     }
 
     @Test
