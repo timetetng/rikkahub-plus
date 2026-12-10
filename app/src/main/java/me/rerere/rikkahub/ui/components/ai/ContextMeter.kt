@@ -99,7 +99,6 @@ fun ContextMeter(
 
 /**
  * 压缩面板：直接展示 ACP 真实状态（acp_status）和侧车里的块，逐个可解压。
- * 之前的版本读的是旧 CompressionStore，和生成时生效的 ACP 管线完全脱节。
  */
 @Composable
 fun CompressionPanel(

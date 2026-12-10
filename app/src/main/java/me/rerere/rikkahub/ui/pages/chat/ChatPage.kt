@@ -431,7 +431,7 @@ private fun ChatPageContent(
     val queuedInterjections by vm.queuedInterjections.collectAsStateWithLifecycle()
     val assistant = setting.getCurrentAssistant()
 
-    // 上下文条：有 provider usage 用真实值；否则异步估算（首次加载 jtokkit 不卡 UI）
+    // 上下文条：有 provider usage 用真实值；否则用 ACP 可见视图异步估算
     // 压缩面板直接读 ACP 侧车，和生成时实际生效的管线同源。
     val acpRuntime: AcpRuntime = koinInject()
     var acpState by remember(conversation.id) {

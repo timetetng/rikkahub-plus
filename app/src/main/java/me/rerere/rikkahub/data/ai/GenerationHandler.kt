@@ -35,7 +35,6 @@ import me.rerere.ai.ui.limitContext
 import me.rerere.rikkahub.acp.core.AcpConfig
 import me.rerere.rikkahub.data.compression.AcpAdapter
 import me.rerere.rikkahub.data.compression.AcpRuntime
-import me.rerere.rikkahub.data.compression.CompressionEngine
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.MessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.OutputMessageTransformer
@@ -91,7 +90,6 @@ class GenerationHandler(
     private val json: Json,
     private val memoryRepo: MemoryRepository,
     private val conversationRepo: ConversationRepository,
-    private val compressionEngine: CompressionEngine,
     private val acpRuntime: AcpRuntime,
 ) {
     fun generateText(

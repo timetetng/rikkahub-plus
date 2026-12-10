@@ -9,8 +9,7 @@ import me.rerere.ai.ui.UIMessagePart
  * 「2MB 文本原样返回」把上下文直接撑爆。数字和后面压缩引擎/上下文条共用。
  *
  * 单位说明：字节数是 UTF-8 字节；行数是物理行。token 只用于启发式估算
- * （CJK 1 字 ≈ 1 token，其它 4 字符 ≈ 1 token），P0 的 TokenEstimator 会用
- * jtokkit 精确算，但工具这一层不能依赖 jtokkit 是否加载成功，所以先用轻量版。
+ * （CJK 1 字 ≈ 1 token，其它 4 字符 ≈ 1 token），与 ACP 的 AcpTokenizer 口径一致。
  */
 object ToolOutputBudget {
     /** 单次工具结果上限：约 6K tokens。 */

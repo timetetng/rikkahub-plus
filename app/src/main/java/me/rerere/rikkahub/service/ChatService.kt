@@ -77,14 +77,11 @@ import me.rerere.rikkahub.data.ai.tools.LocalTools
 import me.rerere.rikkahub.data.compression.AcpAdapter
 import me.rerere.rikkahub.data.compression.AcpRuntime
 import me.rerere.rikkahub.data.compression.toAcpConfig
-import me.rerere.rikkahub.data.compression.CompressionEngine
-import me.rerere.rikkahub.data.compression.TokenEstimator
 import me.rerere.rikkahub.data.ai.tools.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.createSearchTools
 import me.rerere.rikkahub.data.ai.tools.createWorkspaceTools
 import me.rerere.rikkahub.data.ai.tools.createSkillTools
 import me.rerere.rikkahub.data.ai.tools.createAcpTools
-import me.rerere.rikkahub.data.ai.tools.createCompressionTools
 import me.rerere.rikkahub.data.ai.tools.createFileTools
 import me.rerere.rikkahub.data.ai.tools.createShellTools
 import me.rerere.rikkahub.data.ai.tools.createPythonTool
@@ -230,7 +227,6 @@ class ChatService(
     private val filesManager: FilesManager,
     private val skillManager: SkillManager,
     private val envJobWatcher: EnvJobWatcher,
-    private val compressionEngine: CompressionEngine,
     private val acpRuntime: AcpRuntime,
 ) {
     // workspace 系统提示注入 (依赖 workspaceRepository, 故在类内构造)
@@ -2045,108 +2041,6 @@ class ChatService(
         return result
     }
 
-    // ---- 自动压缩 ----
-
-    private data class AutoCompressResult(
-        val usedTokens: Int,
-        val thresholdTokens: Int,
-        val windowTokens: Int,
-        val compressed: Boolean,
-    )
-
-    /**
-     * 超过阈值就把最老的区间摘要掉，写进侧车；**不阻塞发送**。
-     * 失败只返回 compressed=false，由调用方决定是否给模型注入 nudge。
-     */
-    private suspend fun maybeAutoCompress(
-        conversationId: Uuid,
-        conversation: Conversation,
-        assistant: Assistant,
-        settings: Settings,
-        force: Boolean = false,
-    ): AutoCompressResult? = withContext(Dispatchers.IO) {
-        if (!settings.contextCompressionEnabled) return@withContext null
-        val window = settings.contextWindowTokens.coerceAtLeast(1_000)
-        val messages = conversation.currentMessages
-        if (messages.isEmpty()) return@withContext null
-
-        val keepMessages = settings.compressKeepRecentMessages
-        val keepTokens = settings.compressKeepRecentTokens
-        val view = compressionEngine.applyView(conversationId, messages, keepMessages, keepTokens)
-        val estimated = TokenEstimator.estimateMessages(view)
-        val anchor = messages.asReversed()
-            .firstOrNull { it.role == MessageRole.ASSISTANT }
-            ?.usage?.contextTokens ?: 0
-        val used = maxOf(estimated, anchor)
-        val threshold = (window.toLong() * settings.compressThresholdPercent / 100).toInt()
-        val result = AutoCompressResult(used, threshold, window, compressed = false)
-        if (!force && used < threshold) return@withContext result
-
-        val target = (window.toLong() * settings.compressTargetPercent / 100).toInt()
-        val desired = if (force) {
-            (used / 2).coerceAtLeast(2_000)
-        } else {
-            (used - target).coerceAtLeast(2_000)
-        }
-        val ranges = compressionEngine.selectRanges(
-            conversationId = conversationId,
-            messages = messages,
-            desiredTokens = desired,
-            keepRecentMessages = keepMessages,
-            keepRecentTokens = keepTokens,
-            maxRanges = 3,
-        )
-        if (ranges.isEmpty()) {
-            Log.i(TAG, "auto compress: no compressible ranges (used=$used, threshold=$threshold)")
-            return@withContext result
-        }
-
-        val model = settings.findModelById(settings.compressModelId)
-            ?: settings.findModelById(assistant.chatModelId ?: settings.chatModelId)
-            ?: settings.getCurrentChatModel()
-            ?: run {
-                Log.w(TAG, "auto compress: no model available")
-                return@withContext result
-            }
-        val provider = model.findProvider(settings.providers) ?: run {
-            Log.w(TAG, "auto compress: provider not found for ${model.modelId}")
-            return@withContext result
-        }
-        val providerHandler = providerManager.getProviderByType(provider)
-
-        var compressed = false
-        for (range in ranges) {
-            val chunk = messages.subList(range.startIndex, range.endIndex + 1)
-            val summary = runCatching {
-                val prompt = settings.compressPrompt.applyPlaceholders(
-                    "content" to chunk.joinToString("\n\n") { it.summaryAsText() },
-                    "target_tokens" to target.toString(),
-                    "additional_context" to "",
-                    "locale" to Locale.getDefault().displayName,
-                )
-                providerHandler.generateText(
-                    providerSetting = provider,
-                    messages = listOf(UIMessage.user(prompt)),
-                    params = backgroundTextGenerationParams(model),
-                ).message.toText().trim()
-            }.getOrNull()
-            if (summary.isNullOrBlank()) {
-                Log.w(TAG, "auto compress: summary failed for ${range.startIndex}..${range.endIndex}")
-                continue
-            }
-            val topic = chunk.firstOrNull { it.role == MessageRole.USER }
-                ?.toText()?.lineSequence()?.firstOrNull()?.take(40).orEmpty()
-            val block = compressionEngine.addBlock(conversationId, messages, range, summary, topic)
-            if (block == null) {
-                Log.w(TAG, "auto compress: addBlock rejected ${range.startIndex}..${range.endIndex}")
-            } else {
-                Log.i(TAG, "auto compress: ${block.id} ${range.startIndex}..${range.endIndex} saved≈${block.savingsTokens}")
-                compressed = true
-            }
-        }
-        result.copy(compressed = compressed)
-    }
-
     /**
      * 主动压缩：忽略阈值，立刻压一次（压掉可用区间的约一半）。
      * 返回是否写入了新摘要。
@@ -2222,20 +2116,6 @@ class ChatService(
         val result = acpRuntime.applyCompression(conversationId, messages, acpConfig, specs)
         Log.i(TAG, "compressNow(acp): blocks=${result.blocksCreated} errors=${result.errors}")
         return result.blocksCreated > 0
-    }
-
-    private fun buildContextNudgeText(result: AutoCompressResult): String {
-        val pct = (result.usedTokens.toLong() * 100 / result.thresholdTokens.coerceAtLeast(1)).toInt()
-        return "[context] 当前上下文约 ${formatTokenCount(result.usedTokens)} / " +
-            "${formatTokenCount(result.windowTokens)} tokens（阈值占用 ${pct}%）。" +
-            "旧消息已接近窗口上限，但这次没有自动压缩成功。" +
-            "可以调用 ctx_status 查看可压缩区间，或继续当前任务。"
-    }
-
-    private fun formatTokenCount(tokens: Int): String = when {
-        tokens >= 1_000_000 -> String.format(Locale.US, "%.1fM", tokens / 1_000_000.0)
-        tokens >= 1_000 -> String.format(Locale.US, "%.1fK", tokens / 1000.0)
-        else -> tokens.toString()
     }
 
     // ---- 压缩对话历史 ----
@@ -2611,6 +2491,12 @@ class ChatService(
         )
 
         saveConversation(forkConversation.id, forkConversation)
+        // 分叉不复制压缩状态下，新会话会把整段历史原样发给模型
+        acpRuntime.copyStateForFork(
+            sourceId = currentConversation.id,
+            targetId = forkConversation.id,
+            messages = forkConversation.currentMessages,
+        )
         return forkConversation
     }
 

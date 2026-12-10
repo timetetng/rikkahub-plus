@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import me.rerere.ai.ui.UIMessage
-import me.rerere.rikkahub.data.compression.CompressionStore
+import me.rerere.rikkahub.data.compression.AcpStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
@@ -35,7 +35,7 @@ class ConversationRepository(
     private val database: AppDatabase,
     private val filesManager: FilesManager,
     private val messageFtsManager: MessageFtsManager,
-    private val compressionStore: CompressionStore,
+    private val acpStore: AcpStore,
 ) {
     companion object {
         private const val PAGE_SIZE = 20
@@ -324,8 +324,8 @@ class ConversationRepository(
             conversation
         }
         messageFtsManager.deleteConversation(conversation.id.toString())
-        // 侧车压缩状态跟着会话一起清掉，否则残留 JSON 永远没人读
-        compressionStore.delete(conversation.id)
+        // ACP 侧车跟着会话一起清掉，否则残留 JSON 永远没人读
+        acpStore.delete(conversation.id)
         database.withTransaction {
             // message_node 会通过 CASCADE 自动删除
             conversationDAO.delete(

@@ -8,6 +8,8 @@ import me.rerere.rikkahub.data.ai.contextTokensFromUsage
 import me.rerere.rikkahub.acp.core.AcpConfig
 import me.rerere.rikkahub.acp.core.AcpContentType
 import me.rerere.rikkahub.acp.core.AcpPipeline
+import me.rerere.rikkahub.acp.core.AcpNudgeState
+import me.rerere.rikkahub.acp.core.AcpRefMap
 import me.rerere.rikkahub.acp.core.AcpRuleRecord
 import me.rerere.rikkahub.acp.core.AcpState
 import me.rerere.rikkahub.acp.core.AcpTokenizer
@@ -25,6 +27,39 @@ class AcpRuntime(
     )
 
     fun loadState(conversationId: Uuid): AcpState = store.load(conversationId)
+
+    /**
+     * 分叉会话：把源会话的 ACP 状态（blocks / refs / rules）带到新会话。
+     *
+     * 只保留完全落在分叉点之前的块——跨过分叉点的块，摘要里含分叉点之后的内容。
+     * refs 沿用原编号，后续分配不会和旧块撞号；tokenSnapshot / nudge 归属旧视图，不复制。
+     */
+    fun copyStateForFork(sourceId: Uuid, targetId: Uuid, messages: List<UIMessage>) {
+        val state = store.load(sourceId)
+        val liveIds = AcpAdapter.toCores(messages).map { it.id }.toSet()
+        val blocks = state.blocks
+            .filter { block -> block.effectiveMessageIds.isNotEmpty() && block.effectiveMessageIds.all { it in liveIds } }
+            .let { kept ->
+                // 高层块依赖低层块：被丢掉的下层块不能留着空引用
+                val keptIds = kept.map { it.blockId }.toSet()
+                kept.filter { block -> block.directBlockIds.all { it in keptIds } }
+            }
+        if (blocks.isEmpty() && state.rules.isEmpty()) return
+        // refs 只留新会话里还活着的消息；编号继续沿用，后续分配不会和旧块撞号
+        val byRaw = state.messageRefs.byRaw.filterKeys { it in liveIds }
+        val byRef = state.messageRefs.byRef.filterValues { it in liveIds }
+        store.save(
+            targetId,
+            state.copy(
+                blocks = blocks,
+                messageRefs = AcpRefMap(byRaw = byRaw, byRef = byRef),
+                tokenSnapshot = emptyMap(),
+                nudge = AcpNudgeState(),
+                terminalStreak = 0,
+                lastPassIds = emptyList(),
+            ),
+        )
+    }
 
     /** UI 上下文仪表用：无真实 usage 时，用 ACP prune/hide 后的视图做估算。 */
     fun estimateContextTokens(
