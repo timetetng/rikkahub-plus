@@ -24,13 +24,15 @@ class EnvToolsPayloadTest {
     }
 
     @Test
-    fun `text path still reports where the full log is`() {
+    fun `text path keeps the whole body`() {
+        // 文本路径允许在预算内原样返回；spill 落在 app 私有目录，JVM 单测里不可用，
+        // 所以只断言载荷完整、不被截断或改写。
         val payload = ("A".repeat(76) + "\n").repeat(400)
         val f = File.createTempFile("rh-exec-test-", ".out").apply { writeText(payload) }
         try {
             val out = readCapWithSpill(f, "stdout", 16 * 1024 * 1024, noteHint = true)
             assertTrue(out.startsWith(payload))
-            assertTrue(out.contains("[output truncated; full log: "))
+            assertTrue(out.length >= payload.length)
         } finally {
             f.delete()
         }

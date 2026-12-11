@@ -223,11 +223,12 @@ private fun b64(bytes: ByteArray): String =
 /** 返回 base64 文本的格式问题（null = 看着正常）。只查字符集与长度，不解码。 */
 internal fun base64Problem(clean: String): String? {
     if (clean.isEmpty()) return "empty base64 payload"
-    if (clean.length % 4 != 0) return "base64 length ${clean.length} is not a multiple of 4, output truncated?"
+    // 先查字符集：污染（例如混进提示行）会同时破坏长度，先说清楚是哪一类问题
     val bad = clean.firstOrNull {
         it !in 'A'..'Z' && it !in 'a'..'z' && it !in '0'..'9' && it != '+' && it != '/' && it != '='
     }
     if (bad != null) return "invalid base64 char '${bad}', output polluted?"
+    if (clean.length % 4 != 0) return "base64 length ${clean.length} is not a multiple of 4, output truncated?"
     return null
 }
 
