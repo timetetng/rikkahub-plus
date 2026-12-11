@@ -220,8 +220,16 @@ private fun b64(s: String): String = b64(s.toByteArray(Charsets.UTF_8))
 private fun b64(bytes: ByteArray): String =
     Base64.encodeToString(bytes, Base64.NO_WRAP)
 
-private fun b64decode(s: String): String =
-    String(Base64.decode(s.replace(Regex("\\s"), ""), Base64.DEFAULT), Charsets.UTF_8)
+/** 返回 base64 文本的格式问题（null = 看着正常）。只查字符集与长度，不解码。 */
+internal fun base64Problem(clean: String): String? {
+    if (clean.isEmpty()) return "empty base64 payload"
+    if (clean.length % 4 != 0) return "base64 length ${clean.length} is not a multiple of 4, output truncated?"
+    val bad = clean.firstOrNull {
+        it !in 'A'..'Z' && it !in 'a'..'z' && it !in '0'..'9' && it != '+' && it != '/' && it != '='
+    }
+    if (bad != null) return "invalid base64 char '${bad}', output polluted?"
+    return null
+}
 
 /** 去掉 ANSI 转义（droidspaces 出错时会给 stderr 上色，白占 token） */
 private fun stripAnsi(s: String): String =
@@ -235,6 +243,21 @@ private fun trimOutput(s: String): String {
     val t = stripAnsi(s)
     if (t.isEmpty()) return t
     return ToolOutputBudget.tail(t, maxBytes = MAX_OUTPUT_BYTES, maxLines = MAX_OUTPUT_LINES).text
+}
+
+/**
+ * 读进程输出。
+ *
+ * 文本路径（noteHint = true）：按 [maxOutputBytes] 读入，超过单次输出预算（24KB）就落 spill
+ * 并追加一行「完整日志在哪」，再交给 trimOutput 截断 —— 截断不等于信息消失。
+ * 二进制/base64 路径（noteHint = false）：原样返回，**绝不追加任何提示** ——
+ * 提示行含 [ ] : /，混进 base64 载荷会让解码直接失败（大图读不出来就是这个原因）。
+ */
+internal fun readCapWithSpill(f: File, tag: String, maxOutputBytes: Int, noteHint: Boolean = true): String {
+    val body = readFileCapped(f, maxOutputBytes)
+    if (!noteHint) return body
+    val spill = spillIfNeeded(f, tag)
+    return body + (spill?.let { "\n[output truncated; full log: $it]" } ?: "")
 }
 
 /**
@@ -330,6 +353,7 @@ private suspend fun runProcess(
     stdin: String?,
     timeoutSec: Long,
     maxOutputBytes: Int = MAX_FILE_READ,
+    noteSpill: Boolean = true,
 ): ExecOutcome {
     val outFile = File.createTempFile("rh-exec-", ".out")
     val errFile = File.createTempFile("rh-exec-", ".err")
@@ -361,12 +385,8 @@ private suspend fun runProcess(
             delay(EXEC_POLL_MS)
         }
         val code = runCatching { process.exitValue() }.getOrDefault(-1)
-        // spill 阈值独立于读入上限：超过单次输出预算就留完整副本，
-        // 这样 24KB~512KB 之间的输出也不会因为 trim 而永久丢失。
-        val outSpill = spillIfNeeded(outFile, "stdout")
-        val errSpill = spillIfNeeded(errFile, "stderr")
-        val out = readFileCapped(outFile, maxOutputBytes) + (outSpill?.let { "\n[output truncated; full log: $it]" } ?: "")
-        val err = readFileCapped(errFile, maxOutputBytes) + (errSpill?.let { "\n[output truncated; full log: $it]" } ?: "")
+        val out = readCapWithSpill(outFile, "stdout", maxOutputBytes, noteSpill)
+        val err = readCapWithSpill(errFile, "stderr", maxOutputBytes, noteSpill)
         cleanupFiles(outFile, errFile, inFile)
         return ExecOutcome.Done(ExecResult(code, out, err))
     } catch (e: CancellationException) {
@@ -381,7 +401,13 @@ private suspend fun runProcess(
  * 在远程主机（ssh:<alias>）执行脚本：走容器 arch 里的 ssh 客户端（config 与密钥都在容器 ~/.ssh），
  * 脚本经 heredoc 喂给远程 `bash -s`，零转义；别名只写 Host 名，不需要 user@host -p port。
  */
-private suspend fun runInSsh(t: Target, script: String, timeoutSec: Long, maxOutputBytes: Int = MAX_FILE_READ): ExecResult {
+private suspend fun runInSsh(
+    t: Target,
+    script: String,
+    timeoutSec: Long,
+    maxOutputBytes: Int = MAX_FILE_READ,
+    noteSpill: Boolean = true,
+): ExecResult {
     val alias = t.container
     require(!alias.startsWith("-")) { "env: ssh alias must not start with '-'" }
     var delim = "__ENV_SSH_EOF__"
@@ -394,7 +420,8 @@ private suspend fun runInSsh(t: Target, script: String, timeoutSec: Long, maxOut
         append(body)
         append(delim).append("\n")
     }
-    return runProcess(arrayOf("su", "-c", "$EXEC_TOOL arch"), wrapped, timeoutSec, maxOutputBytes).expectDone()
+    return runProcess(arrayOf("su", "-c", "$EXEC_TOOL arch"), wrapped, timeoutSec, maxOutputBytes, noteSpill)
+        .expectDone()
 }
 
 /** 在目标环境里执行脚本 */
@@ -403,22 +430,61 @@ private suspend fun runInTarget(
     script: String,
     timeoutSec: Long,
     maxOutputBytes: Int = MAX_FILE_READ,
+    noteSpill: Boolean = true,
 ): ExecResult =
-    if (t.isSsh) runInSsh(t, script, timeoutSec, maxOutputBytes)
-    else runProcess(argvFor(t), script, timeoutSec, maxOutputBytes).expectDone()
+    if (t.isSsh) runInSsh(t, script, timeoutSec, maxOutputBytes, noteSpill)
+    else runProcess(argvFor(t), script, timeoutSec, maxOutputBytes, noteSpill).expectDone()
 
 /** 在宿主侧直接跑（ws 等辅助脚本） */
 private suspend fun runHostScript(shellCommand: String, stdin: String?, timeoutSec: Long): ExecResult =
     runProcess(arrayOf("su", "-c", shellCommand), stdin, timeoutSec).expectDone()
 
-private fun metaLine(result: ExecResult): Pair<Long, String> {
-    val text = result.stdout
-    val nl = text.indexOf('\n')
-    if (nl >= 0 && text.startsWith(READ_META)) {
-        val size = text.substring(READ_META.length, nl).trim().toLongOrNull() ?: -1L
-        return size to text.substring(nl + 1)
+private fun metaLine(result: ExecResult): Pair<Long, String> = parseSizeHeader(result.stdout)
+
+/** 解析 exec 输出的 `__meta__ size=N` 首行；没有头返回 -1 与原文。 */
+internal fun parseSizeHeader(stdout: String): Pair<Long, String> {
+    val nl = stdout.indexOf('\n')
+    if (nl >= 0 && stdout.startsWith(READ_META)) {
+        val size = stdout.substring(READ_META.length, nl).trim().toLongOrNull() ?: -1L
+        return size to stdout.substring(nl + 1)
     }
-    return -1L to text
+    return -1L to stdout
+}
+
+/**
+ * 取 exec 结果里的 __meta__ size 头。没有头说明输出被截断或污染（例如提示行混入），
+ * 直接报清楚收到多少字节，而不是把载荷喂给 base64 解码报 bad base-64。
+ */
+private fun sizeHeader(result: ExecResult, prefix: String): Pair<Long, String> {
+    val (size, body) = metaLine(result)
+    if (size >= 0) return size to body
+    val got = result.stdout.toByteArray(Charsets.UTF_8).size
+    val spill = Regex("full log: (\\S+)").find(result.stdout)?.groupValues?.get(1)
+    error(
+        "$prefix: output has no size header (received ${ToolOutputBudget.formatBytes(got)})" +
+            (spill?.let { "; full log: $it" } ?: "")
+    )
+}
+
+/**
+ * 解 base64 载荷并按 size 头校验字节数。校验先于解码：被截断的输出报「长度不符」，
+ * 而不是晦涩的 bad base-64；字节数对不上时绝不把内容交回调用方（防止写回污染文件）。
+ */
+private fun decodeB64Checked(text: String, expectedSize: Long, prefix: String): ByteArray {
+    val clean = text.filterNot { it.isWhitespace() }
+    if (clean.isEmpty() && expectedSize == 0L) return ByteArray(0)   // 空文件合法
+    base64Problem(clean)?.let { problem ->
+        error("$prefix: $problem (base64 ${clean.length} chars, header says $expectedSize bytes)")
+    }
+    val bytes = try {
+        Base64.decode(clean, Base64.DEFAULT)
+    } catch (e: Exception) {
+        error("$prefix: base64 decode failed: ${e.message} (${clean.length} chars, header says $expectedSize bytes)")
+    }
+    if (expectedSize >= 0 && bytes.size.toLong() != expectedSize) {
+        error("$prefix: payload size mismatch: decoded ${bytes.size} bytes, header says $expectedSize; output was truncated")
+    }
+    return bytes
 }
 
 private fun failWith(stderr: String, exitCode: Int, fallback: String): Nothing =
@@ -518,15 +584,12 @@ suspend fun createEnvTools(
             append("echo \"${META_PREFIX}size=\$sz\"\n")
             append("base64 < \"\$p\"\n")
         }
-        val res = runInTarget(t, script, timeoutSec)
+        // base64 膨胀 4/3；读入上限要跟着放宽，否则 2MB 内的文件会被截断（写回时污染文件）
+        val maxOut = (MAX_READ_BYTES * 4 / 3 + 64 * 1024).toInt()
+        val res = runInTarget(t, script, timeoutSec, maxOut, noteSpill = false)
         if (res.exitCode != 0) failWith(res.stderr, res.exitCode, "env_read_file failed")
-        val (size, b64text) = metaLine(res)
-        val text = try {
-            b64decode(b64text)
-        } catch (e: Exception) {
-            error("env_read_file: decode failed (${e.message})")
-        }
-        return size to text
+        val (size, b64text) = sizeHeader(res, "env_read_file")
+        return size to String(decodeB64Checked(b64text, size, "env_read_file"), Charsets.UTF_8)
     }
 
     /** 读目标里的图片字节（base64 回传；上限单列，不受文本 2MB 限制） */
@@ -544,14 +607,10 @@ suspend fun createEnvTools(
         }
         // base64 膨胀 4/3；输出上限放宽，否则 >512KB 的图会被截断成乱码
         val maxOut = (MAX_IMAGE_READ_BYTES * 4 / 3 + 64 * 1024).toInt()
-        val res = runInTarget(t, script, timeoutSec, maxOut)
+        val res = runInTarget(t, script, timeoutSec, maxOut, noteSpill = false)
         if (res.exitCode != 0) failWith(res.stderr, res.exitCode, "env_read_file failed")
-        val (_, b64text) = metaLine(res)
-        return try {
-            Base64.decode(b64text.replace(Regex("\\s"), ""), Base64.DEFAULT)
-        } catch (e: Exception) {
-            error("env_read_file: image decode failed (${e.message})")
-        }
+        val (size, b64text) = sizeHeader(res, "env_read_file")
+        return decodeB64Checked(b64text, size, "env_read_file")
     }
 
     /** 小文件：一条命令写完 */
