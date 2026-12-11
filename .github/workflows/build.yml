@@ -64,12 +64,13 @@ jobs:
             exit 1
           fi
           ./gradlew ":ai:$TASK" --tests me.rerere.ai.registry.ModelRegistryTest --stacktrace
-      - name: Run app unit tests (ACP compression)
+      - name: Run app unit tests (ACP compression + env payload)
         shell: bash
         run: |
           set -euo pipefail
           ./gradlew :app:testDebugUnitTest \
             --tests 'me.rerere.rikkahub.data.compression.*' \
+            --tests 'me.rerere.rikkahub.data.ai.tools.EnvToolsPayloadTest' \
             --stacktrace 2>&1 | tee app-tests.log
       - name: Upload app unit test log
         uses: actions/upload-artifact@v4
