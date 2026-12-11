@@ -13,7 +13,9 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
@@ -558,7 +560,13 @@ class GenerationHandler(
                 if (seen > 3) repeatedSigs += sig
             }
             val runnableTools = toolsToProcess.filter { toolSignature(it) !in repeatedSigs }
+                .filter { !isExpensiveRootFindCall(it, json) }
             val blockedTools = toolsToProcess.filter { toolSignature(it) in repeatedSigs }
+            // 全盘 find 护栏：不执行，只回 fd/rg 用法提示（真正执行前的每一轮都有效）
+            val guardedTools = toolsToProcess.filter { isExpensiveRootFindCall(it, json) }
+            if (guardedTools.isNotEmpty()) {
+                Log.w(TAG, "Guardrail: blocked ${guardedTools.size} expensive root find(s) in step #$stepIndex")
+            }
             if (blockedTools.isNotEmpty()) {
                 Log.w(TAG, "Guardrail: blocked ${blockedTools.size} repeated tool call(s) in step #$stepIndex")
             }
@@ -592,6 +600,13 @@ class GenerationHandler(
                     }
                     addToolResult(executedTools, tool, result, json)
                 }
+            }
+
+            // 全盘 find 被拦：回一段用法提示，不执行命令
+            guardedTools.forEach { tool ->
+                executedTools += tool.copy(
+                    output = listOf(UIMessagePart.Text(BashGuard.GUARD_MESSAGE))
+                )
             }
 
             // 被护栏拦下的调用给模型一个明确提示，避免它继续原地重试
@@ -637,6 +652,13 @@ class GenerationHandler(
                 repeatedCallWarnings++
                 if (repeatedCallWarnings >= 2) {
                     Log.w(TAG, "Guardrail: repeated identical tool calls twice in a row, stopping turn")
+                    break
+                }
+            } else if (guardedTools.isNotEmpty()) {
+                // 连续几轮都在被全盘 find 挡回来 → 收掉本轮，别继续空转
+                repeatedCallWarnings++
+                if (repeatedCallWarnings >= 3) {
+                    Log.w(TAG, "Guardrail: still issuing expensive root find, stopping turn")
                     break
                 }
             } else {
@@ -1096,6 +1118,18 @@ class GenerationHandler(
             }
         }
     }.flowOn(Dispatchers.IO)
+}
+
+/**
+ * 是否是大目录全盘 find（见 [BashGuard]）。只看参数里的 shell 命令，不看别的工具类型。
+ */
+private fun isExpensiveRootFindCall(tool: UIMessagePart.Tool, json: Json): Boolean {
+    val argName = BashGuard.ARG_NAME[tool.toolName] ?: return false
+    val command = runCatching {
+        val obj = json.parseToJsonElement(tool.input.ifBlank { "{}" }) as? JsonObject
+        (obj?.get(argName) as? JsonPrimitive)?.contentOrNull
+    }.getOrNull().orEmpty()
+    return command.isNotBlank() && BashGuard.isExpensiveRootFind(command)
 }
 
 /**
