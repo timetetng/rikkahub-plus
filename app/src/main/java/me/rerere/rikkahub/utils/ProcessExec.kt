@@ -43,14 +43,58 @@ object ProcessExec {
      * 的 socket，magiskd 会顺带回收它拉起的 shell。
      */
     fun killTree(process: Process) {
-        val pid = runCatching { process.pid() }.getOrNull()
+        val pid = pidOf(process) ?: fallbackSuPid()
         if (pid != null && pid > 0) {
             for (child in descendantsOf(pid)) {
                 runCatching { android.os.Process.killProcess(child.toInt()) }
             }
+            // 子孙都发了信号，自己也一并复用同一个 pid 杀掉（destroyForcibly 会重传 SIGKILL）
         }
         runCatching { process.destroyForcibly() }
             .onFailure { Log.w(TAG, "killTree(self) failed: ${it.message}") }
+    }
+
+    /**
+     * 取子进程 pid。
+     *
+     * Process.pid() 是 Java 9 / Android 33 才有的 API，minSdk 26 编译期拿不到，只能反射；
+     * 拿不到返回 null，由 [fallbackSuPid] 善后。
+     */
+    private fun pidOf(process: Process): Long? {
+        runCatching {
+            val m = process.javaClass.getMethod("pid")
+            return (m.invoke(process) as Number).toLong()
+        }
+        runCatching {
+            val f = process.javaClass.getDeclaredField("pid")
+            f.isAccessible = true
+            return (f.get(process) as Number).toLong()
+        }
+        return null
+    }
+
+    /**
+     * 反射拿不到 pid 时的退路：找自己名下命令行以 su 开头的直接子进程。
+     *
+     * 看起来宽，但 su 子进程本来就是 app 自己拉起的；实在认错了也只是提前杀一个马上要退的 shell。
+     */
+    private fun fallbackSuPid(): Long? {
+        val me = android.os.Process.myPid().toLong()
+        return runCatching {
+            File("/proc").listFiles()?.firstNotNullOfOrNull { dir ->
+                val cur = dir.name.toLongOrNull() ?: return@firstNotNullOfOrNull null
+                if (cur == me) return@firstNotNullOfOrNull null
+                val stat = runCatching { File(dir, "stat").readText() }.getOrNull()
+                    ?: return@firstNotNullOfOrNull null
+                val close = stat.lastIndexOf(')')
+                if (close < 0) return@firstNotNullOfOrNull null
+                val ppid = stat.substring(close + 1).trim().split(' ').getOrNull(1)?.toLongOrNull()
+                    ?: return@firstNotNullOfOrNull null
+                if (ppid != me) return@firstNotNullOfOrNull null
+                val cmd = runCatching { File(dir, "cmdline").readText() }.getOrNull() ?: return@firstNotNullOfOrNull null
+                if (cmd.startsWith("su\u0000") || cmd == "su") cur else null
+            }
+        }.getOrNull()
     }
 
     /** stdout/stderr 合并读（su 的常见用法：错误和输出一起回来）。 */
