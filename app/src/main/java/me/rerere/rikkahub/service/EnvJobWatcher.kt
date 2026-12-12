@@ -10,9 +10,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.utils.ProcessExec
 import java.io.File
 import java.io.RandomAccessFile
-import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
 
 /**
@@ -57,6 +57,8 @@ class EnvJobWatcher(
         private const val BATCH_MS = 1200L
         /** 超过这个时间还没写 rc 的 job 视为失效（容器重启/进程被杀），静默丢掉，别永远占着 watching。 */
         private const val STALE_WATCH_MS = 6L * 3600 * 1000
+        /** 被收养的进程型 job 最长活这么久，到点连进程树一起杀（同 STALE_WATCH_MS）。 */
+        private const val MAX_DETACHED_MS = STALE_WATCH_MS
         private const val LOG_TAIL_LINES = 40
         private const val LOG_TAIL_CHARS = 4000
         private const val MARK_PREFIX = "__rc__ "
@@ -95,6 +97,8 @@ class EnvJobWatcher(
         val interimReported: Boolean = false,
         /** 进程型 job：输出文件（app 可直读）。脚本型为空，日志按 target 去查。 */
         val logPathHost: String = "",
+        /** 这个 job 用完就要删的临时文件（stdout/stderr/stdin 里没被当日志的那个）。 */
+        val extraFiles: List<String> = emptyList(),
     )
 
     private val jobs = mutableListOf<WatchedJob>()
@@ -115,6 +119,8 @@ class EnvJobWatcher(
             Log.w(TAG, "init: cannot read ${storeFile.name}: ${it.message}")
             emptyList()
         }
+        // 先捡回钩子再清临时文件：还在看的 job 的输出/附件不能被当成垃圾删掉
+        cleanupStaleTempFiles(keep = loaded.flatMap { listOf(it.logPathHost) + it.extraFiles })
         synchronized(jobs) {
             jobs.clear()
             jobs.addAll(loaded)
@@ -123,6 +129,26 @@ class EnvJobWatcher(
             Log.i(TAG, "init: ${loaded.size} pending job(s) recovered")
             ensureLoop()
         }
+    }
+
+    /**
+     * 清理 cache 里过期的 rh-exec-* 临时文件。
+     *
+     * 这些文件以前只有正常跑完才会删：超时转后台时 .out 被留作日志，.err/.in 就永久留在
+     * cache 里（曾累计 292 个）。跨进程也没人扫。启动时清一遍一小时前的就算兜底。
+     */
+    private fun cleanupStaleTempFiles(keep: List<String> = emptyList()) {
+        runCatching {
+            val cache = context.cacheDir ?: return@runCatching
+            val cutoff = System.currentTimeMillis() - 3600_000L
+            val keepSet = keep.filter { it.isNotEmpty() }.map { File(it).name }.toSet()
+            val files = cache.listFiles { f -> f.isFile && f.name.startsWith("rh-exec-") } ?: return@runCatching
+            var n = 0
+            files.forEach {
+                if (it.name !in keepSet && it.lastModified() < cutoff && it.delete()) n++
+            }
+            if (n > 0) Log.i(TAG, "cleaned $n stale rh-exec temp file(s)")
+        }.onFailure { Log.w(TAG, "cleanupStaleTempFiles failed: ${it.message}") }
     }
 
     /** 登记一条脚本型 job（env_bg 启动成功后调）。 */
@@ -152,6 +178,7 @@ class EnvJobWatcher(
         startedAt: Long,
         deadlineSec: Long = 0L,
         notifyMode: String = "reply",
+        extraFiles: List<String> = emptyList(),
     ) {
         val rcFile = File(context.filesDir, "rh-rc/$name.rc")
         runCatching {
@@ -160,7 +187,17 @@ class EnvJobWatcher(
         }
         appScope.launch(Dispatchers.IO) {
             runCatching {
-                while (process.isAlive) delay(500)
+                val adoptStartedAt = System.currentTimeMillis()
+                while (process.isAlive) {
+                    delay(500)
+                    // 去看门狗的进程同样不能无限活：卡死的 su 会一直 isAlive，把它当作
+                    // 超长寿任务直接杀跳，否则它就是下一次 su 通道卡死的种子。
+                    if (System.currentTimeMillis() - adoptStartedAt > MAX_DETACHED_MS) {
+                        Log.w(TAG, "adoptProcess($name): still alive after ${MAX_DETACHED_MS / 3600_000}h, killing tree")
+                        ProcessExec.killTree(process)
+                        break
+                    }
+                }
                 val code = runCatching { process.exitValue() }.getOrDefault(-1)
                 rcFile.parentFile?.mkdirs()
                 rcFile.writeText(code.toString())
@@ -177,6 +214,7 @@ class EnvJobWatcher(
                 deadlineSec = deadlineSec,
                 notifyMode = notifyMode,
                 logPathHost = logPathHost,
+                extraFiles = extraFiles,
             )
         )
     }
@@ -225,6 +263,7 @@ class EnvJobWatcher(
         appScope.launch {
             if (deleteMark) removeMark(job)
             if (job.logPathHost.isNotEmpty()) runCatching { File(job.logPathHost).delete() }
+            job.extraFiles.forEach { p -> runCatching { File(p).delete() } }
         }
     }
 
@@ -477,39 +516,20 @@ class EnvJobWatcher(
     }
 
     private suspend fun runSu(script: String, timeoutSec: Long): String = withContext(Dispatchers.IO) {
-        try {
-            val process = ProcessBuilder("su", "-c", script)
-                .redirectErrorStream(true)
-                .start()
-            val out = process.inputStream.bufferedReader().readText()
-            if (!process.waitFor(timeoutSec, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                return@withContext ""
-            }
-            out
-        } catch (e: Exception) {
-            Log.w(TAG, "runSu failed: ${e.message}")
-            ""
-        }
+        val res = ProcessExec.runMerged(arrayOf("su", "-c", script), null, timeoutSec)
+        if (res.timedOut) Log.w(TAG, "runSu timed out after ${timeoutSec}s: ${script.take(120)}")
+        res.stdout
     }
 
     /** 在容器里执行脚本（ssh 客户端和 ~/.ssh 配置都在 arch 容器里）。 */
     private suspend fun runContainer(script: String, timeoutSec: Long): String = withContext(Dispatchers.IO) {
-        try {
-            val process = ProcessBuilder("su", "-c", "/data/local/exec-tool.sh arch")
-                .redirectErrorStream(true)
-                .start()
-            process.outputStream.use { it.write(script.toByteArray(Charsets.UTF_8)) }
-            val out = process.inputStream.bufferedReader().readText()
-            if (!process.waitFor(timeoutSec, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                return@withContext ""
-            }
-            out
-        } catch (e: Exception) {
-            Log.w(TAG, "runContainer failed: ${e.message}")
-            ""
-        }
+        val res = ProcessExec.runMerged(
+            arrayOf("su", "-c", "/data/local/exec-tool.sh arch"),
+            script,
+            timeoutSec,
+        )
+        if (res.timedOut) Log.w(TAG, "runContainer timed out after ${timeoutSec}s: ${script.take(120)}")
+        res.stdout
     }
 
     /** 经容器 ssh 到远端跑脚本；alias 来自 env_bg 的 target=ssh:<alias>。 */

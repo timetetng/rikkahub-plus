@@ -5,13 +5,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.TimeoutCancellationException
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.utils.ProcessExec
 
 /**
  * Shell 执行工具 — execute_command
@@ -45,36 +42,14 @@ fun createShellTools(): List<Tool> {
             execute = { args ->
                 val command = args.jsonObject["command"]?.jsonPrimitive?.content
                     ?: error("command parameter is required")
-                val process = try {
-                    Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
-                } catch (e: Exception) {
-                    error("Failed to start command: ${e.message}")
+                val res = ProcessExec.runSplit(arrayOf("sh", "-c", command), null, 30L)
+                if (res.timedOut) error("Command timed out after 30 seconds")
+                val payload = buildJsonObject {
+                    put("stdout", kotlinx.serialization.json.JsonPrimitive(res.stdout))
+                    put("stderr", kotlinx.serialization.json.JsonPrimitive(res.stderr))
+                    put("exit_code", kotlinx.serialization.json.JsonPrimitive(res.exitCode))
                 }
-                try {
-                    withTimeout(30_000L) {
-                        // Read stdout and stderr in parallel to avoid deadlock
-                        val (stdout, stderr) = coroutineScope {
-                            val stdoutDeferred = async {
-                                process.inputStream.bufferedReader().readText()
-                            }
-                            val stderrDeferred = async {
-                                process.errorStream.bufferedReader().readText()
-                            }
-                            stdoutDeferred.await() to stderrDeferred.await()
-                        }
-                        process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
-                        val exitCode = process.exitValue()
-                        val payload = buildJsonObject {
-                            put("stdout", kotlinx.serialization.json.JsonPrimitive(stdout))
-                            put("stderr", kotlinx.serialization.json.JsonPrimitive(stderr))
-                            put("exit_code", kotlinx.serialization.json.JsonPrimitive(exitCode))
-                        }
-                        listOf(UIMessagePart.Text(payload.toString()))
-                    }
-                } catch (e: TimeoutCancellationException) {
-                    process.destroyForcibly()
-                    error("Command timed out after 30 seconds")
-                }
+                listOf(UIMessagePart.Text(payload.toString()))
             },
         )
     )

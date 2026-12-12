@@ -19,6 +19,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.service.EnvJobWatcher
+import me.rerere.rikkahub.utils.ProcessExec
 
 /**
  * 设备执行环境工具 —— **一套工具，多个环境**。
@@ -305,9 +306,9 @@ private fun cleanupFiles(vararg files: File?) {
     files.forEach { f -> runCatching { f?.delete() } }
 }
 
-/** 超时后放弃：杀进程 + 清临时文件 */
+/** 超时后放弃：杀进程树 + 清临时文件 */
 private fun ExecOutcome.Timeout.kill() {
-    runCatching { process.destroyForcibly() }
+    ProcessExec.killTree(process)
     cleanupFiles(outFile, errFile, inFile)
 }
 
@@ -391,8 +392,8 @@ private suspend fun runProcess(
         cleanupFiles(outFile, errFile, inFile)
         return ExecOutcome.Done(ExecResult(code, out, err))
     } catch (e: CancellationException) {
-        // 用户点了停止：立刻杀进程，别留着它继续吃资源
-        runCatching { process.destroyForcibly() }
+        // 用户点了停止：立刻杀整棵进程树，别留着它继续吃资源
+        ProcessExec.killTree(process)
         cleanupFiles(outFile, errFile, inFile)
         throw e
     }
@@ -889,6 +890,12 @@ suspend fun createEnvTools(
                             conversationId = cid,
                             logPathHost = outcome.outFile.absolutePath,
                             startedAt = outcome.startedAt,
+                            // stdout 当日志留着；err/in 没人再用了，job 结束时一并删，否则每条
+                            // 超时命令在 cache 里永久漏两个文件（曾累计 292 个）。
+                            extraFiles = listOfNotNull(
+                                outcome.errFile.absolutePath,
+                                outcome.inFile?.absolutePath,
+                            ),
                             // 超时被收养的 exec 是「顺带变长」的任务，不是用户明确要的后台任务：
                             // 默认只插卡片、不触发模型回复，避免一堆旧 bg 扎堆把模型叫起来。
                             notifyMode = "quiet",
