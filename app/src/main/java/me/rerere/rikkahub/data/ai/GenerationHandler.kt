@@ -571,10 +571,10 @@ class GenerationHandler(
             }
             val runnableTools = toolsToProcess.filter { toolSignature(it) !in repeatedSigs }
                 .filter { !isExpensiveRootFindCall(it, json) }
-            RhLog.i("tool", conversationId, "step #$stepIndex batch=${toolsToProcess.size} run=${runnableTools.size} blocked=${blockedTools.size} guarded=${guardedTools.size}")
             val blockedTools = toolsToProcess.filter { toolSignature(it) in repeatedSigs }
             // 全盘 find 护栏：不执行，只回 fd/rg 用法提示（真正执行前的每一轮都有效）
             val guardedTools = toolsToProcess.filter { isExpensiveRootFindCall(it, json) }
+            RhLog.i("tool", conversationId, "step #$stepIndex batch=${toolsToProcess.size} run=${runnableTools.size} blocked=${blockedTools.size} guarded=${guardedTools.size}")
             if (guardedTools.isNotEmpty()) {
                 Log.w(TAG, "Guardrail: blocked ${guardedTools.size} expensive root find(s) in step #$stepIndex")
             }
