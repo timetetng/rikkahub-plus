@@ -57,6 +57,10 @@ private const val CODEMODE_DESCRIPTION =
         "- `image(res.images[0])` — show an image in the output. Images from tool results are NOT sent unless you do this.\n" +
         "- `ALL_TOOLS` — every callable tool as `{ name, description }`.\n" +
         "- Optional first line: `// @options: {\"timeout_ms\": 60000}`; default 60s, max 120s.\n\n" +
+        "When to use this INSTEAD of separate tool calls (very important — this is an orchestration tool, not a \"write code\" tool):\n" +
+        "- Multiple tool round-trips in one turn whose results you can plan ahead (e.g. write a file then read it back, run then verify) — sequential statements in one script beat several round-trips.\n" +
+        "- Batches of similar calls (fetch N datasets, test N endpoints) — use `toolsAll`.\n" +
+        "- Screenshot + reading that screenshot, or any same-turn write-then-read of the same file: parallel calls in one turn race (\"no such file\"); do it in ONE codemode script, ordered.\n" +
         "Rules:\n" +
         "- Only `tools.*` is available: no file system, network, timers, or import.\n" +
         "- A tool that needs user approval throws inside a script — call it directly instead.\n" +
