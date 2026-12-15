@@ -128,6 +128,7 @@ import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
+import me.rerere.rikkahub.utils.RhLog
 import me.rerere.rikkahub.utils.applyPlaceholders
 import me.rerere.rikkahub.utils.isSilentReply
 import me.rerere.workspace.WorkspaceShellStatus
@@ -606,6 +607,9 @@ class ChatService(
 
         val session = getOrCreateSession(conversationId)
         val previousJob = session.getJob()
+        if (previousJob != null && previousJob.isActive) {
+            RhLog.w("chat", conversationId, "sendMessage cancels active generation job")
+        }
         previousJob?.cancel()
 
         val job = appScope.launch {
@@ -1544,7 +1548,8 @@ class ChatService(
                         built + createCodemodeTool({ built }, assistant.toolExecTimeout.toLong())
                     } else built
                 },
-            ).onCompletion {
+            ).onCompletion { cause ->
+                RhLog.i("chat", conversationId, "generateText flow onCompletion cause=${cause?.javaClass?.simpleName}:${cause?.message}")
                 // 取消前台服务；通知由 ChatNotificationManager 通过 AppEventBus 消费
                 fgJob?.cancel()
                 stopGenerationForeground()
@@ -1602,6 +1607,7 @@ class ChatService(
                 }
             }
         }.onFailure {
+            RhLog.e("chat", conversationId, "generate failed: ${it.javaClass.simpleName}: ${it.message}")
             // 兜底取消 Live Update 通知（生成开始前失败时 onCompletion 不会执行）
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
 
@@ -1616,6 +1622,7 @@ class ChatService(
             Logging.log(TAG, "handleMessageComplete: $it")
             Logging.log(TAG, it.stackTraceToString())
         }.onSuccess {
+            RhLog.i("chat", conversationId, "generate completed successfully")
             val finalConversation = getConversationFlow(conversationId).value.let { conversation ->
                 conversation.copy(
                     messageNodes = conversation.messageNodes
@@ -2626,6 +2633,7 @@ class ChatService(
 
     // 停止当前会话生成任务（不清理会话缓存）
     suspend fun stopGeneration(conversationId: Uuid) {
+        RhLog.w("chat", conversationId, "stopGeneration called by user")
         val job = sessions[conversationId]?.getJob()
         if (job != null) {
             job.cancel()

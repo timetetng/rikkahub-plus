@@ -63,6 +63,7 @@ import me.rerere.rikkahub.data.model.assembleMainPrompt
 import me.rerere.rikkahub.data.model.buildExampleMessages
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.utils.RhLog
 import me.rerere.rikkahub.utils.applyPlaceholders
 import me.rerere.rikkahub.utils.SILENT_REPLY_MARKER
 import java.util.Locale
@@ -338,8 +339,11 @@ class GenerationHandler(
     // 本步要注入的提醒（只进发送视图，不落库）
     var stepNudge: String? = null
 
+    RhLog.i("gen", conversationId, "loop start: maxSteps=$maxSteps model=${model.id} msgs=${messages.size}")
+    try {
     for (stepIndex in 0 until maxSteps) {
             Log.i(TAG, "streamText: start step #$stepIndex (${model.id})")
+            RhLog.i("gen", conversationId, "step #$stepIndex start")
 
             // 催汇报：步数或时间超限时注入一次提醒；提醒后仍无正文则结束本轮
             when (progressTracker.tick()) {
@@ -349,6 +353,7 @@ class GenerationHandler(
                 }
                 ProgressTracker.Action.STOP -> {
                     Log.w(TAG, "Guardrail: still no visible text after reminder at step #$stepIndex, stopping turn")
+                    RhLog.w("gen", conversationId, "loop end: STOP progress guard at step #$stepIndex")
                     break
                 }
                 ProgressTracker.Action.NONE -> stepNudge = null
@@ -426,6 +431,7 @@ class GenerationHandler(
                     val scan = DegenerationGuard.scan(lastAssistant)
                     if (scan.hit) {
                         Log.w(TAG, "Guardrail: degeneration ${scan.reason} at ${scan.index}, truncating step #$stepIndex")
+                        RhLog.w("gen", conversationId, "degeneration hit (${scan.reason}) at step #$stepIndex")
                         messages = messages.dropLast(1) + scan.message
                         degenerated = true
                     }
@@ -463,6 +469,7 @@ class GenerationHandler(
 
                 if (degenerated) {
                     Log.w(TAG, "Guardrail: stopping turn after degeneration at step #$stepIndex")
+                    RhLog.w("gen", conversationId, "loop end: degeneration at step #$stepIndex")
                     break
                 }
 
@@ -471,6 +478,7 @@ class GenerationHandler(
                     // 没有工具调用 = 本轮回答写完了。用户若在这期间插了话，先插进来再继续
                     if (injectQueuedMessages()) continue
                     // no tool calls, break
+                    RhLog.i("gen", conversationId, "loop end: no tool calls at step #$stepIndex (normal finish)")
                     break
                 }
 
@@ -528,6 +536,7 @@ class GenerationHandler(
                     val looped = toolNameCount.entries.find { it.value >= assistant.toolRecurringLimit }
                     if (looped != null) {
                         Log.w(TAG, "Guardrail: ${looped.key} called ${looped.value} times in one batch, breaking")
+                        RhLog.w("gen", conversationId, "loop end: tool ${looped.key} x${looped.value} in one batch at step #$stepIndex")
                         // 人工插话优先于护栏：插进来就继续，不直接断
                         if (injectQueuedMessages()) continue
                         break
@@ -537,6 +546,7 @@ class GenerationHandler(
                 // If there are pending approvals, break and wait for user
                 if (hasPendingApproval) {
                     Log.i(TAG, "generateText: waiting for tool approval")
+                    RhLog.i("gen", conversationId, "loop end: waiting tool approval at step #$stepIndex")
                     break
                 }
 
@@ -561,6 +571,7 @@ class GenerationHandler(
             }
             val runnableTools = toolsToProcess.filter { toolSignature(it) !in repeatedSigs }
                 .filter { !isExpensiveRootFindCall(it, json) }
+            RhLog.i("tool", conversationId, "step #$stepIndex batch=${toolsToProcess.size} run=${runnableTools.size} blocked=${blockedTools.size} guarded=${guardedTools.size}")
             val blockedTools = toolsToProcess.filter { toolSignature(it) in repeatedSigs }
             // 全盘 find 护栏：不执行，只回 fd/rg 用法提示（真正执行前的每一轮都有效）
             val guardedTools = toolsToProcess.filter { isExpensiveRootFindCall(it, json) }
@@ -593,11 +604,13 @@ class GenerationHandler(
             } else {
                 // 顺序执行（原版行为）
                 runnableTools.forEach { tool ->
+                    val t0 = System.currentTimeMillis()
                     val result = runCatching {
                         kotlinx.coroutines.withTimeout(assistant.toolExecTimeout * 1000L) {
                             executeToolCall(tool, toolsInternal, json)
                         }
                     }
+                    RhLog.i("tool", conversationId, "step #$stepIndex ${tool.toolName} ${System.currentTimeMillis()-t0}ms ok=${result.isSuccess}")
                     addToolResult(executedTools, tool, result, json)
                 }
             }
@@ -624,6 +637,7 @@ class GenerationHandler(
             val budgetedTools = ToolOutputBudget.enforceTurnBudget(executedTools)
             if (budgetedTools.isEmpty()) {
                 // No results to add (all tools were pending)
+                RhLog.w("gen", conversationId, "loop end: budgetedTools empty at step #$stepIndex")
                 break
             }
 
@@ -652,6 +666,7 @@ class GenerationHandler(
                 repeatedCallWarnings++
                 if (repeatedCallWarnings >= 2) {
                     Log.w(TAG, "Guardrail: repeated identical tool calls twice in a row, stopping turn")
+                    RhLog.w("gen", conversationId, "loop end: repeated identical calls at step #$stepIndex")
                     break
                 }
             } else if (guardedTools.isNotEmpty()) {
@@ -659,6 +674,7 @@ class GenerationHandler(
                 repeatedCallWarnings++
                 if (repeatedCallWarnings >= 3) {
                     Log.w(TAG, "Guardrail: still issuing expensive root find, stopping turn")
+                    RhLog.w("gen", conversationId, "loop end: expensive root find guard at step #$stepIndex")
                     break
                 }
             } else {
@@ -672,6 +688,14 @@ class GenerationHandler(
                         "noTextSteps=${progressTracker.idleSteps()}",
                 )
             }
+        }
+        RhLog.i("gen", conversationId, "loop finished normally (for exhausted or break)")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            RhLog.w("gen", conversationId, "loop CANCELLED: ${e.message ?: e.javaClass.simpleName}")
+            throw e
+        } catch (e: Throwable) {
+            RhLog.e("gen", conversationId, "loop ERROR: ${e.javaClass.simpleName}: ${e.message}")
+            throw e
         }
 
     }.flowOn(Dispatchers.IO)
@@ -975,6 +999,7 @@ class GenerationHandler(
                 }
             } catch (e: Exception) {
                 val msg = e.message ?: ""
+                RhLog.w("stream", conversationId, "streamText failed: ${e.javaClass.simpleName}: ${e.message}")
                 if (msg.contains("429 ") || msg.contains("5") || msg.contains("timeout") || msg.contains("reset")) {
                     Log.w(TAG, "streamText: retrying once after: ${e.message}")
                     providerImpl.streamText(

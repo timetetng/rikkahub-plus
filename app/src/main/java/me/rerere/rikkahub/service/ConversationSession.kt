@@ -70,7 +70,11 @@ class ConversationSession(
     }
 
     fun setJob(job: Job?) {
-        _generationJob.value?.cancel()
+        val previous = _generationJob.value
+        if (previous != null && previous.isActive) {
+            me.rerere.rikkahub.utils.RhLog.w("session", id, "setJob cancels previous active job")
+        }
+        previous?.cancel()
         _generationJob.value = job
         job?.invokeOnCompletion {
             _generationJob.value = null
@@ -98,6 +102,7 @@ class ConversationSession(
     }
 
     fun cleanup() {
+        _generationJob.value?.let { if (it.isActive) me.rerere.rikkahub.utils.RhLog.w("session", id, "cleanup cancels active job") }
         _generationJob.value?.cancel()
         _generationJob.value = null
         idleCheckJob?.cancel()

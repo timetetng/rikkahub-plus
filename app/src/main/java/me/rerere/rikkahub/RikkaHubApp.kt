@@ -62,6 +62,7 @@ class RikkaHubApp : Application() {
             Log.i("SelMenu", "isNewContextMenuEnabled=${ComposeFoundationFlags.isNewContextMenuEnabled}")
         }.onFailure { Log.w("SelMenu", "flag read failed", it) }
         trace("onCreate start")
+        me.rerere.rikkahub.utils.RhLog.init(this)
         try {
             startKoin {
                 trace("koin config")
