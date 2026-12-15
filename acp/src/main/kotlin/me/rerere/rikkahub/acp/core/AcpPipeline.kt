@@ -992,12 +992,29 @@ class AcpPipeline(
                 else -> "$label: usage ${Math.round(usage * 100)}% but max pending $maxPending < min benefit $minPressureBenefit tokens (T1 effective $pendingT1, T2 $pendingT2, T3 $pendingT3) — suppressed: rewriting below the benefit floor reclaims almost nothing while usage stays high; truncate.threshold remains the safety valve"
             }
         } else {
-            // 低于触发线：不注入。增长幅度再大也等到用户设的触发线。
-            tier = null
-            reason = "usage ${Math.round(usage * 100)}% below trigger ${Math.round(config.nudge.maxContextLimitPct * 100)}%"
+            // 低于触发线：一般不注入。但如果压缩后仍高于目标线、且旧块摘要仍占大头，
+            // 提醒继续把 T1 块蒸馏成 T2（或 T2 蒸馏成 T3）。
+            val overTarget = usage > config.nudge.minContextLimitPct
+            val t2Floor = maxOf(config.tiers.tier2Trigger, minPressureBenefit)
+            val t3Floor = maxOf(config.tiers.tier3Trigger, minPressureBenefit)
+            if (config.tiers.enabled && overTarget) {
+                val choose3 = pendingT3 >= t3Floor && pendingT3 > pendingT2
+                tier = when {
+                    choose3 -> 3
+                    pendingT2 >= t2Floor -> 2
+                    else -> null
+                }
+            }
+            reason = if (tier != null) {
+                "OVER-TARGET T$tier distill: usage ${Math.round(usage * 100)}% > target ${Math.round(config.nudge.minContextLimitPct * 100)}%" +
+                    " (T1 summaries $pendingT2, T2 summaries $pendingT3; T2 floor $t2Floor, T3 floor $t3Floor)"
+            } else {
+                "usage ${Math.round(usage * 100)}% below trigger ${Math.round(config.nudge.maxContextLimitPct * 100)}%"
+            }
         }
 
-        val cooldown = config.nudge.frequency > 0 && !emergencyOverride &&
+        val distillNudge = !pressure && tier != null
+        val cooldown = config.nudge.frequency > 0 && !emergencyOverride && !distillNudge &&
             state.turn - state.nudge.lastInjectTurn < config.nudge.frequency
         val active = state.activeBlocks()
         return Nudge(

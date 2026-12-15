@@ -41,10 +41,11 @@ fun createAcpTools(
     val compress = Tool(
         name = "compress",
         description = """
-            Replace consumed conversation ranges with detailed summaries, identified by refs from acp_status.
-            DEFAULT BEHAVIOUR: ONE compress call per compression event, with EVERY listed range in the content array.
-            If the nudge/acp_status lists N ranges, a call that contains fewer than N is a protocol error — do not split into serial calls.
-            Each summary must be substantial (target 2000-4000 tokens) and preserve timeline, decisions, facts, code paths, errors, and open tasks; do NOT write a few sentences.
+            Replace consumed conversation ranges with detailed summaries, identified by refs from acp_status or the ACP nudge.
+            TWO MODES:
+            1) T1 (distill raw messages): pass message refs (startId=m00012, endId=m00048). Call ONCE per compression event with EVERY listed range in content[]; containing fewer than the N listed ranges is a protocol error — do not split into serial calls.
+            2) T2/T3 (distill old compressed blocks): when acp_status shows many active T1 blocks whose summaries still exceed the target, or the nudge says tier=2/3 with "tier targets", pass startId = first target block's startRef and endId = last block's endRef. Active blocks covered by the range are absorbed and replaced by one higher-tier block; keep the merged summary shorter than the originals (distill, do not repeat them verbatim).
+            Each summary must preserve timeline, decisions, facts, code paths, errors, and open tasks. T1 target 2000-4000 tokens each; T2/T3 aim for ~500-2000 tokens. Do NOT write a few sentences.
         """.trimIndent().replace("\n", " "),
         needsApproval = { false },
         parameters = {
@@ -161,7 +162,7 @@ fun createAcpTools(
 
     val status = Tool(
         name = "acp_status",
-        description = "Context status: sent-view token breakdown (tool/text/summaries, top tools), active compression blocks, estimate vs provider usage, nudge decision, compressible+protected ranges, rules.",
+        description = "Context status: sent-view token breakdown (tool/text/summaries, top tools), active compression blocks (each showing [startRef..endRef] for T2/T3 distillation), estimate vs provider usage, nudge decision, compressible+protected ranges, rules.",
         needsApproval = { false },
         parameters = { InputSchema.Obj(properties = buildJsonObject { }, required = emptyList()) },
         execute = {

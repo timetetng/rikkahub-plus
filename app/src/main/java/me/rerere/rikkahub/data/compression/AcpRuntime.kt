@@ -273,13 +273,16 @@ class AcpRuntime(
                     append(formatK(AcpTokenizer.countTokens(block.summary)))
                     append("  ").append(block.effectiveMessageIds.size).append(" msgs  \"")
                     append(block.topic.ifBlank { "(no topic)" }).append('"')
+                    if (block.startRef != null && block.endRef != null) {
+                        append(" [").append(block.startRef).append("..").append(block.endRef).append(']')
+                    }
                 }
                 if (active.size > STATUS_BLOCK_LIMIT) {
                     append("\n  ... and ").append(active.size - STATUS_BLOCK_LIMIT).append(" more blocks")
                 }
             }
 
-            append("\n\nTip: decompress/search_context to inspect a compressed range; acp_status after compress gives the authoritative reading.")
+            append("\n\nTip: decompress/search_context to inspect a compressed range; acp_status after compress gives the authoritative reading. If summaries still exceed the target (many T1 blocks), pass a range spanning several old blocks ([startRef..endRef] above) to compress to distill them into a T2 block (or T2 blocks into T3).")
 
             if (providerUsed != null && providerUsed > 0 && config.modelContextLimit > 0) {
                 append("\n\nEstimate: ").append(formatKLower(estimated))
@@ -450,8 +453,15 @@ class AcpRuntime(
                 }
                 if (nudge.tierTargetBlocks.isNotEmpty()) {
                     append("tier targets: ")
-                    append(nudge.tierTargetBlocks.joinToString(", ") { it.blockId })
+                    append(nudge.tierTargetBlocks.joinToString(", ") { block ->
+                        val span = if (block.startRef != null && block.endRef != null) "(${block.startRef}..${block.endRef})" else ""
+                        block.blockId + span
+                    })
                     append('\n')
+                    val targetTier = nudge.tier
+                    if (targetTier != null && targetTier >= 2) {
+                        append("Distill these ${nudge.tierTargetBlocks.size} T${targetTier - 1} block(s) into one T$targetTier block: call compress with content=[{startId: <first startRef>, endId: <last endRef>, summary: <shorter merged summary>, topic}]. A range covering active blocks absorbs them; do it in one call.\n")
+                    }
                 }
                 append("Use compress/decompress/search_context/acp_status as needed.")
                 if (terminalEscape != null) append("\nterminal escape: ").append(terminalEscape)
