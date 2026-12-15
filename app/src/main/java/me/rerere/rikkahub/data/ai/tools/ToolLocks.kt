@@ -1,8 +1,11 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -16,84 +19,112 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * 注意：锁只防「交错」，不防「顺序」。同一轮并行发「写 + 读」，读仍可能先拿到锁看到旧内容；
  * 要保证「写完再读」的语义，用 codemode 脚本。
+ *
+ * 队列是严格 FIFO：每个等待者入队后由释放方在锁内「判许可 + 改状态 + 完成它的 signal」，
+ * 被唤醒者不再重新竞争条件，避免多个等待者互相看着对方计数导致的丢失唤醒。
  */
 object ToolLocks {
+
+    private class Waiter(val exclusive: Boolean) {
+        val signal = CompletableDeferred<Unit>()
+        // 只有持 lane.mutex 时读写；被唤醒方拿到它即已获得对应许可
+        var granted = false
+    }
 
     private class Lane {
         val mutex = Mutex()
         var readers = 0
         var writer = false
-        var waitingWriters = 0
-        private var waiters = mutableListOf<CompletableDeferred<Unit>>()
-
-        fun waiterLocked(): CompletableDeferred<Unit> =
-            CompletableDeferred<Unit>().also { waiters.add(it) }
-
-        fun notifyAllLocked() {
-            val pending = waiters
-            waiters = mutableListOf()
-            pending.forEach { it.complete(Unit) }
-        }
+        val waiters = ArrayDeque<Waiter>()
     }
 
     private val lanes = ConcurrentHashMap<String, Lane>()
 
     private fun lane(key: String): Lane = lanes.getOrPut(key) { Lane() }
 
-    /** 共享许可：多个持有者可以同时进入。 */
-    suspend fun <T> shared(key: String, block: suspend () -> T): T {
-        val l = lane(key)
+    /** 持有 lane.mutex 时调用：尝试把队首的等待者转为持有者。 */
+    private fun wakeLocked(l: Lane) {
         while (true) {
-            var wait: CompletableDeferred<Unit>? = null
-            l.mutex.withLock {
-                if (!l.writer && l.waitingWriters == 0) {
+            val head = l.waiters.firstOrNull() ?: return
+            if (head.exclusive) {
+                if (l.writer || l.readers > 0) return
+                l.waiters.removeFirst()
+                l.writer = true
+                head.granted = true
+                head.signal.complete(Unit)
+                return
+            } else {
+                if (l.writer) return
+                // 唤醒队首所有连续的共享等待者
+                while (true) {
+                    val w = l.waiters.firstOrNull() ?: return
+                    if (w.exclusive) break
+                    l.waiters.removeFirst()
                     l.readers++
-                } else {
-                    wait = l.waiterLocked()
+                    w.granted = true
+                    w.signal.complete(Unit)
                 }
-            }
-            val w = wait ?: break
-            w.await()
-        }
-        try {
-            return block()
-        } finally {
-            l.mutex.withLock {
-                l.readers--
-                l.notifyAllLocked()
+                return
             }
         }
     }
 
-    /** 独占许可：等所有共享持有者退出；期间新的共享请求排队。 */
-    suspend fun <T> exclusive(key: String, block: suspend () -> T): T {
+    private fun releaseLocked(l: Lane, exclusive: Boolean) {
+        if (exclusive) l.writer = false else l.readers--
+        wakeLocked(l)
+    }
+
+    private suspend fun <T> withPermit(
+        key: String,
+        exclusive: Boolean,
+        block: suspend () -> T,
+    ): T {
         val l = lane(key)
-        while (true) {
-            var wait: CompletableDeferred<Unit>? = null
-            l.mutex.withLock {
-                if (!l.writer && l.readers == 0 && l.waitingWriters == 0) {
-                    l.writer = true
-                } else {
-                    l.waitingWriters++
-                    wait = l.waiterLocked()
-                }
+        val waiter = Waiter(exclusive)
+        var entered = false
+        l.mutex.withLock {
+            val canEnter = !l.writer && l.waiters.isEmpty() && (!exclusive || l.readers == 0)
+            if (canEnter) {
+                if (exclusive) l.writer = true else l.readers++
+                entered = true
+            } else {
+                l.waiters.addLast(waiter)
             }
-            val w = wait ?: break
+        }
+        if (!entered) {
             try {
-                w.await()
-            } finally {
-                l.mutex.withLock { l.waitingWriters-- }
+                waiter.signal.await()
+            } catch (e: CancellationException) {
+                // 被取消：可能还在队列里，也可能刚被授予许可。都要把许可还回去。
+                withContext(NonCancellable) {
+                    l.mutex.withLock {
+                        if (waiter.granted) {
+                            releaseLocked(l, exclusive)
+                        } else {
+                            l.waiters.remove(waiter)
+                            wakeLocked(l)
+                        }
+                    }
+                }
+                throw e
             }
         }
         try {
             return block()
         } finally {
-            l.mutex.withLock {
-                l.writer = false
-                l.notifyAllLocked()
+            withContext(NonCancellable) {
+                l.mutex.withLock { releaseLocked(l, exclusive) }
             }
         }
     }
+
+    /** 共享许可：多个持有者可以同时进入。 */
+    suspend fun <T> shared(key: String, block: suspend () -> T): T =
+        withPermit(key, exclusive = false, block)
+
+    /** 独占许可：等所有共享持有者退出；期间新的任何请求排队。 */
+    suspend fun <T> exclusive(key: String, block: suspend () -> T): T =
+        withPermit(key, exclusive = true, block)
 
     suspend fun <T> withTargetShared(target: String, block: suspend () -> T): T =
         shared("target:$target", block)
