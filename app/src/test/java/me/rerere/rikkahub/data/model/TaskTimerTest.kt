@@ -53,7 +53,8 @@ class TaskTimerTest {
 
         val updated = notified.withEstimateMinutes(2)
         assertEquals(120_000L, updated.estimateMs)
-        assertFalse(updated.needsOverReminder(t0 + 120_000L))
+        assertFalse(updated.needsOverReminder(t0 + 119_000L))
+        assertTrue(updated.needsOverReminder(t0 + 120_000L))
         assertTrue(updated.needsOverReminder(t0 + 200_000L))
     }
 
