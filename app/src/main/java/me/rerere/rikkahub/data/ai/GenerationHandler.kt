@@ -351,11 +351,6 @@ class GenerationHandler(
                     stepNudge = progressTracker.takeReminderText()
                     Log.w(TAG, "Guardrail: no visible text for a long while at step #$stepIndex, reminding")
                 }
-                ProgressTracker.Action.STOP -> {
-                    Log.w(TAG, "Guardrail: still no visible text after reminder at step #$stepIndex, stopping turn")
-                    RhLog.w("gen", conversationId, "loop end: STOP progress guard at step #$stepIndex")
-                    break
-                }
                 ProgressTracker.Action.NONE -> stepNudge = null
             }
 

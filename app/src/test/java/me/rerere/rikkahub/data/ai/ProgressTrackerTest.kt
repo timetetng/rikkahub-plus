@@ -14,7 +14,7 @@ class ProgressTrackerTest {
     }
 
     @Test
-    fun `ten steps with text never triggers`() {
+    fun `text every step never triggers`() {
         val clock = Clock()
         val tracker = ProgressTracker(stepsPerReminder = 20, timePerReminderMs = 5 * 60_000L, now = clock)
         repeat(30) {
@@ -25,7 +25,7 @@ class ProgressTrackerTest {
     }
 
     @Test
-    fun `twenty silent steps produce one reminder then a stop`() {
+    fun `twenty silent steps produce a reminder but never stop`() {
         val clock = Clock()
         val tracker = ProgressTracker(stepsPerReminder = 20, timePerReminderMs = 5 * 60_000L, now = clock)
         repeat(19) {
@@ -33,17 +33,17 @@ class ProgressTrackerTest {
             tracker.onStepFinished(producedText = false)
             clock.advance(1_000)
         }
-        // 第 20 步结束：达到阈值，下一次 tick 提醒
         assertEquals(ProgressTracker.Action.NONE, tracker.tick())
         tracker.onStepFinished(producedText = false)
         clock.advance(1_000)
         assertEquals(ProgressTracker.Action.REMIND, tracker.tick())
-        // 提醒过之后仍安静 20 步 → stop
+        // 继续安静 20 步：再提醒一次，但没有 STOP
         repeat(20) {
+            assertEquals(ProgressTracker.Action.NONE, tracker.tick())
             tracker.onStepFinished(producedText = false)
             clock.advance(1_000)
         }
-        assertEquals(ProgressTracker.Action.STOP, tracker.tick())
+        assertEquals(ProgressTracker.Action.REMIND, tracker.tick())
     }
 
     @Test
@@ -71,12 +71,12 @@ class ProgressTrackerTest {
         }
         assertEquals(ProgressTracker.Action.REMIND, tracker.tick())
 
-        // 模型终于说了话：计数与提醒状态都清零
+        // 模型终于说了话：计数清零
         tracker.onStepFinished(producedText = true)
         assertEquals(0, tracker.idleSteps())
         assertEquals(ProgressTracker.Action.NONE, tracker.tick())
 
-        // 再过 5 步安静，重新提醒一次（不是直接 stop）
+        // 再过 5 步安静，重新提醒一次
         repeat(5) {
             tracker.onStepFinished(producedText = false)
             clock.advance(10_000)
