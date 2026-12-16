@@ -246,6 +246,26 @@ private fun AssistantMemoryContent(
                 }
             )
             item(
+                headlineContent = { Text(stringResource(R.string.assistant_page_task_timer)) },
+                supportingContent = {
+                    Text(
+                        text = stringResource(R.string.assistant_page_task_timer_desc),
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = assistant.enableTaskTimer,
+                        onCheckedChange = {
+                            onUpdateAssistant(
+                                assistant.copy(
+                                    enableTaskTimer = it
+                                )
+                            )
+                        }
+                    )
+                }
+            )
+            item(
                 headlineContent = { Text(stringResource(R.string.assistant_page_time_reminder)) },
                 supportingContent = {
                     Text(

@@ -49,6 +49,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
+import kotlinx.datetime.toInstant
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
@@ -72,6 +73,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.data.ai.GenerationChunk
 import me.rerere.rikkahub.data.ai.GenerationHandler
+import me.rerere.rikkahub.data.ai.TaskTimerRuntime
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.LocalTools
 import me.rerere.rikkahub.data.compression.AcpAdapter
@@ -91,6 +93,8 @@ import me.rerere.rikkahub.data.ai.tools.createCodemodeTool
 import me.rerere.rikkahub.data.ai.tools.createEnvTools
 import me.rerere.rikkahub.data.ai.tools.createWebFetchTool
 import me.rerere.rikkahub.data.ai.tools.createTaskTools
+import me.rerere.rikkahub.data.ai.tools.createTaskTimerTool
+import me.rerere.rikkahub.data.ai.tools.TaskTimerBridge
 import me.rerere.rikkahub.data.ai.tools.createConversationTools
 import me.rerere.rikkahub.data.files.SkillManager
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
@@ -122,6 +126,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.model.GenerationType
+import me.rerere.rikkahub.data.model.TaskTimerState
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -235,6 +240,36 @@ class ChatService(
 
     // 统一会话管理
     private val sessions = ConcurrentHashMap<Uuid, ConversationSession>()
+
+    /** task_timer 工具与 GenerationHandler 共用：读写 Conversation.taskTimer 并落检查点 */
+    private fun bindTaskTimerBridge(conversationId: Uuid): TaskTimerBridge =
+        object : TaskTimerBridge {
+            override fun current(): TaskTimerState =
+                getConversationFlow(conversationId).value.taskTimer
+
+            override suspend fun mutate(transform: (TaskTimerState) -> TaskTimerState): TaskTimerState {
+                val current = getConversationFlow(conversationId).value
+                val next = transform(current.taskTimer)
+                if (next != current.taskTimer) {
+                    updateConversation(conversationId, current.copy(taskTimer = next))
+                    enqueueCheckpoint(conversationId)
+                }
+                return next
+            }
+
+            override suspend fun lastUserAtMs(): Long? =
+                lastUserMessageAtMs(conversationId).takeIf { it > 0L }
+        }
+
+    /** 该会话已落库的最近一条用户消息时间（epoch ms），没有则为 0。 */
+    private suspend fun lastUserMessageAtMs(conversationId: Uuid): Long {
+        val conversation = getConversationFlow(conversationId).value
+        val node = conversation.messageNodes.lastOrNull { it.role == MessageRole.USER }
+        val msg = node?.currentMessage ?: return 0L
+        return runCatching {
+            msg.createdAt.toInstant(kotlinx.datetime.TimeZone.currentSystemDefault()).toEpochMilliseconds()
+        }.getOrDefault(0L)
+    }
 
     /**
      * 每个会话一条「回传注入」通道。
@@ -1394,6 +1429,11 @@ class ChatService(
 
             // ACP 由 GenerationHandler 在发送前跑管线；旧自动摘要停用
             val contextNudge: String? = null
+            val timerBridge = bindTaskTimerBridge(conversation.id)
+            val timerRuntime = if (assistant.enableTaskTimer) {
+                TaskTimerRuntime(bridge = timerBridge, enabled = true)
+            } else null
+            val lastUserAtMs = lastUserMessageAtMs(conversation.id)
 
             // start generating
             val session = getOrCreateSession(conversationId)
@@ -1447,6 +1487,8 @@ class ChatService(
                     memoryRepository.getMemoriesOfAssistant(assistant.id.toString())
                 },
                 contextNudge = contextNudge,
+                timerRuntime = timerRuntime,
+                lastUserAtMsProvider = { lastUserAtMs },
                 inputTransformers = buildList {
                     addAll(inputTransformers)
                     add(templateTransformer)
@@ -1502,6 +1544,9 @@ class ChatService(
                     add(createWebFetchTool())
                     if (assistant.localTools.contains(LocalToolOption.TaskTools)) {
                         addAll(createTaskTools())
+                    }
+                    if (assistant.enableTaskTimer) {
+                        add(createTaskTimerTool(timerBridge))
                     }
                     if (assistant.enabledSkills.isNotEmpty()) {
                         addAll(

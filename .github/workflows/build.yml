@@ -72,6 +72,8 @@ jobs:
             --tests 'me.rerere.rikkahub.data.compression.*' \
             --tests 'me.rerere.rikkahub.data.ai.tools.EnvToolsPayloadTest' \
             --tests 'me.rerere.rikkahub.data.ai.tools.ToolLocksTest' \
+            --tests 'me.rerere.rikkahub.data.model.TaskTimerTest' \
+            --tests 'me.rerere.rikkahub.data.ai.TaskTimerRuntimeTest' \
             --stacktrace 2>&1 | tee app-tests.log
       - name: Upload app unit test log
         uses: actions/upload-artifact@v4

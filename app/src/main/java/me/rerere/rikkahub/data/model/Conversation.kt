@@ -32,6 +32,8 @@ data class Conversation(
     val workspaceCwd: String? = null,
     // 所属文件夹 ID（null = 未归类）
     val folderId: Uuid? = null,
+    // 会话级任务计时（task_timer 工具维护，只在 agent loop 内累加）
+    val taskTimer: TaskTimerState = TaskTimerState(),
     @Transient
     val newConversation: Boolean = false
 ) {

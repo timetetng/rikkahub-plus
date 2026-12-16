@@ -108,6 +108,7 @@ import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.ai.ChatInput
 import me.rerere.rikkahub.ui.components.ai.CompressionPanel
 import me.rerere.rikkahub.ui.components.ai.ContextMeter
+import me.rerere.rikkahub.ui.components.ai.TaskTimerBar
 import me.rerere.rikkahub.ui.components.ai.FilesPicker
 import me.rerere.rikkahub.ui.components.ai.SearchMode
 import me.rerere.rikkahub.ui.components.ai.SlashVarOp
@@ -463,6 +464,14 @@ private fun ChatPageContent(
     val savedTokens = remember(acpState) {
         acpState.activeBlocks().sumOf { it.compressedTokens }
     }
+    val taskTimerSlot: (@Composable () -> Unit)? = if (assistant.enableTaskTimer && conversation.taskTimer.active) {
+        {
+            TaskTimerBar(
+                timer = conversation.taskTimer,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
+    } else null
     val contextMeterSlot: (@Composable () -> Unit)? = if (setting.showContextMeter) {
         {
             ContextMeter(
@@ -763,6 +772,7 @@ private fun ChatPageContent(
                         showFilesSheet = true
                     },
                     contextMeter = contextMeterSlot,
+                    taskTimer = taskTimerSlot,
                     )
                 }
             },

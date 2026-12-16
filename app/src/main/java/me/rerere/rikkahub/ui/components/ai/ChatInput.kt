@@ -159,6 +159,8 @@ fun ChatInput(
     onCompressContext: (String, String, String) -> Unit = { _, _, _ -> },
     /** 输入框底部工具行的左侧 slot：放上下文圆环。 */
     contextMeter: (@Composable () -> Unit)? = null,
+    /** 输入框底部工具行：任务计时小条（任务进行中显示）。 */
+    taskTimer: (@Composable () -> Unit)? = null,
     onLongSendClick: () -> Unit,
     onSlashDuplicate: (() -> Unit)? = null,
     onSlashInsert: ((MessageRole, String, String?, Int?) -> Unit)? = null,
@@ -434,6 +436,7 @@ fun ChatInput(
                             }
 
                             contextMeter?.invoke()
+                            taskTimer?.invoke()
                         }
 
                         ActionIconButton(

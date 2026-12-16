@@ -23,6 +23,8 @@ import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.TaskTimerState
+import me.rerere.rikkahub.data.model.normalizedAfterLoad
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.isSilentReply
 import java.time.Instant
@@ -375,6 +377,9 @@ class ConversationRepository(
             lorebookIds = JsonInstant.encodeToString(conversation.lorebookIds),
             workspaceCwd = conversation.workspaceCwd ?: "",
             folderId = conversation.folderId?.toString() ?: "",
+            taskTimer = if (conversation.taskTimer.active) {
+                JsonInstant.encodeToString(TaskTimerState.serializer(), conversation.taskTimer)
+            } else "",
         )
     }
 
@@ -399,6 +404,11 @@ class ConversationRepository(
             lorebookIds = JsonInstant.decodeFromString(conversationEntity.lorebookIds),
             workspaceCwd = conversationEntity.workspaceCwd.ifEmpty { null },
             folderId = conversationEntity.folderId.ifEmpty { null }?.let { Uuid.parse(it) },
+            taskTimer = conversationEntity.taskTimer
+                .takeIf { it.isNotBlank() }
+                ?.let { runCatching { JsonInstant.decodeFromString(TaskTimerState.serializer(), it) }.getOrNull() }
+                ?.normalizedAfterLoad()
+                ?: TaskTimerState(),
         )
     }
 

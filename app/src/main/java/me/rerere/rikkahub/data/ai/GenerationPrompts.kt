@@ -72,4 +72,5 @@ internal fun buildAgentGuidelines(): String = buildString {
     appendLine("- Do not repeat work you have already done, and do not restate your plan")
     appendLine("- If two consecutive calls bring no new information, stop and report")
     appendLine("- If you need clarification, ask the user directly")
+    appendLine("- For real multi-step work (many tool calls), start a task timer with task_timer(action=\"start\", title=..., estimate_minutes=...) so you know how long you have been working; stop it with action=\"stop\" when done. Do not start a timer for small talk, quick questions, or turns needing only a couple of tool calls")
 }

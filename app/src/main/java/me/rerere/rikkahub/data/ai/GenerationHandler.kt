@@ -113,6 +113,10 @@ class GenerationHandler(
         conversationId: Uuid? = null,
         generationType: me.rerere.rikkahub.data.model.GenerationType = me.rerere.rikkahub.data.model.GenerationType.NORMAL,
         maxTokensOverride: Int? = null,
+        // 任务计时驱动（null = 未启用）：loop start/end resume/pause + 超预估/未开工/挂起提醒
+        timerRuntime: TaskTimerRuntime? = null,
+        // 用户上次发言时间（epoch ms），用于提醒「距用户上次发言多久」
+        lastUserAtMsProvider: () -> Long? = { null },
         // 追加插话队列的取用口：每个 step 边界（上一轮输出结束 / 一批工具执行完）调用一次。
         // 返回非空则把消息追加到 messages 末尾并推给 UI，模型在下一 step 就能看到。
         interjectionProvider: (suspend () -> List<UIMessage>)? = null,
@@ -340,19 +344,29 @@ class GenerationHandler(
     var stepNudge: String? = null
 
     RhLog.i("gen", conversationId, "loop start: maxSteps=$maxSteps model=${model.id} msgs=${messages.size}")
+    runCatching { timerRuntime?.onLoopStart() }
     try {
     for (stepIndex in 0 until maxSteps) {
             Log.i(TAG, "streamText: start step #$stepIndex (${model.id})")
             RhLog.i("gen", conversationId, "step #$stepIndex start")
 
             // 催汇报：步数或时间超限时注入一次提醒；提醒后仍无正文则结束本轮
+            val nudgeParts = mutableListOf<String>()
             when (progressTracker.tick()) {
                 ProgressTracker.Action.REMIND -> {
-                    stepNudge = progressTracker.takeReminderText()
+                    val base = progressTracker.takeReminderText().orEmpty()
+                    val decorated = runCatching {
+                        timerRuntime?.decorateReminder(base, lastUserAtMsProvider())
+                    }.getOrNull() ?: base
+                    nudgeParts += decorated
                     Log.w(TAG, "Guardrail: no visible text for a long while at step #$stepIndex, reminding")
                 }
-                ProgressTracker.Action.NONE -> stepNudge = null
+                ProgressTracker.Action.NONE -> Unit
             }
+            runCatching { timerRuntime?.stepNudge(stepIndex, lastUserAtMsProvider()) }
+                .getOrNull()?.takeIf { it.isNotBlank() }
+                ?.let { nudgeParts += it }
+            stepNudge = nudgeParts.takeIf { it.isNotEmpty() }?.joinToString("\n")
 
             // 插话检查点：上一 step 的输出 / 工具执行都结束了，先把用户排队的话插进来
             injectQueuedMessages()
@@ -670,6 +684,8 @@ class GenerationHandler(
         } catch (e: Throwable) {
             RhLog.e("gen", conversationId, "loop ERROR: ${e.javaClass.simpleName}: ${e.message}")
             throw e
+        } finally {
+            runCatching { timerRuntime?.onLoopEnd() }
         }
 
     }.flowOn(Dispatchers.IO)

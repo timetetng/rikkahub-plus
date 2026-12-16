@@ -79,6 +79,7 @@ data class Assistant(
     val enableAutoCompact: Boolean = true,               // 自动压缩对话历史（token过多时）
     val enableAutoMemoryExtract: Boolean = true,          // [新增] 自动从对话提取记忆（独立开关，不依赖 enableMemory）
     val autoMemoryExtractInterval: Int = 5,                // 每 N 轮对话提取一次记忆
+    val enableTaskTimer: Boolean = true,                    // 任务计时与时间感知（task_timer 工具 + 进度注入）
 )
 
 @Serializable
