@@ -422,21 +422,6 @@ class GenerationHandler(
                     contextNudge = stepNudge ?: contextNudge,
                 )
 
-                // 文本退化护栏：复读/长 run 出现就截断，并直接结束本轮。
-                // 退化之后模型已经失去连贯性，继续让它生成只会再复读一遍。
-                var degenerated = false
-                val lastAssistant = messages.lastOrNull()
-                    ?.takeIf { it.role == MessageRole.ASSISTANT }
-                if (lastAssistant != null) {
-                    val scan = DegenerationGuard.scan(lastAssistant)
-                    if (scan.hit) {
-                        Log.w(TAG, "Guardrail: degeneration ${scan.reason} at ${scan.index}, truncating step #$stepIndex")
-                        RhLog.w("gen", conversationId, "degeneration hit (${scan.reason}) at step #$stepIndex")
-                        messages = messages.dropLast(1) + scan.message
-                        degenerated = true
-                    }
-                }
-
                 // 本步是否产出了可见正文（非思考、非工具）。
                 // 注意 assistant 消息是跨 step 累积在同一条上的，所以要算增量。
                 val visibleTextAfter = messages.lastOrNull()
@@ -466,12 +451,6 @@ class GenerationHandler(
                 )
                 emit(GenerationChunk.Messages(messages))
                 emit(GenerationChunk.Checkpoint(messages))
-
-                if (degenerated) {
-                    Log.w(TAG, "Guardrail: stopping turn after degeneration at step #$stepIndex")
-                    RhLog.w("gen", conversationId, "loop end: degeneration at step #$stepIndex")
-                    break
-                }
 
                 val tools = messages.last().getTools().filter { !it.isExecuted }
                 if (tools.isEmpty()) {
