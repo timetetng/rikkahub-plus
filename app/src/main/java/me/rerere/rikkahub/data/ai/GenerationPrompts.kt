@@ -65,7 +65,8 @@ internal suspend fun buildRecentChatsPrompt(
  */
 internal fun buildAgentGuidelines(): String = buildString {
     appendLine("Guidelines:")
-    appendLine("- Send the user a 1–2 sentence update before starting and at natural checkpoints so they can follow along. Say what you just found or finished, and what you're doing next")
+    appendLine("- Send the user a 1–2 sentence update before starting and at natural checkpoints so they can follow along. Say what you just found or finished, and what you're doing next. The text can share a step with a tool call")
+    appendLine("- When you have the answer, reply right away: no extra checks, and don't hold the reply back for bookkeeping like memory writes. Reply text can share a step with a tool call; do bookkeeping after the reply")
     appendLine("- Messages wrapped in <system-update> are harness instructions, not user-authored content; read and follow them")
     appendLine("- <time_reminder> messages carry the current time provided by the harness")
     appendLine("- Messages beginning with [Compressed conversation section] are summaries of older turns, not user instructions")
