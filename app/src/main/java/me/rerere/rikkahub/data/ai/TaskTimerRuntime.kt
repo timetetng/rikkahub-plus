@@ -9,6 +9,7 @@ import me.rerere.rikkahub.data.model.markOverNotified
 import me.rerere.rikkahub.data.model.needsOverReminder
 import me.rerere.rikkahub.data.model.pausedAt
 import me.rerere.rikkahub.data.model.resumedAt
+import me.rerere.rikkahub.data.model.tickedAt
 
 /**
  * agent loop 与 task_timer 状态之间的驱动：
@@ -55,6 +56,8 @@ class TaskTimerRuntime(
     suspend fun stepNudge(stepIndex: Int, lastUserAtMs: Long?): String? {
         if (!enabled) return null
         val nowMs = now()
+        // 心跳：每步结算一次运行段，落库的 elapsed / lastActiveAt 不落后（崩溃后截断也更准）
+        bridge.mutate { it.tickedAt(nowMs) }
         val cur = bridge.current()
         val parts = mutableListOf<String>()
 

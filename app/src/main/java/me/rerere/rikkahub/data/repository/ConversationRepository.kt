@@ -24,6 +24,7 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.TaskTimerState
+import me.rerere.rikkahub.data.model.TASK_TIMER_RUN_TOKEN
 import me.rerere.rikkahub.data.model.normalizedAfterLoad
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.isSilentReply
@@ -407,7 +408,7 @@ class ConversationRepository(
             taskTimer = conversationEntity.taskTimer
                 .takeIf { it.isNotBlank() }
                 ?.let { runCatching { JsonInstant.decodeFromString(TaskTimerState.serializer(), it) }.getOrNull() }
-                ?.normalizedAfterLoad()
+                ?.normalizedAfterLoad(TASK_TIMER_RUN_TOKEN)
                 ?: TaskTimerState(),
         )
     }

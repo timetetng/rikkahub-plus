@@ -531,7 +531,9 @@ class ChatService(
     // ---- 初始化对话 ----
 
     suspend fun initializeConversation(conversationId: Uuid) {
-        getOrCreateSession(conversationId) // 确保 session 存在
+        val session = getOrCreateSession(conversationId) // 确保 session 存在
+        // 这一轮还在生成：内存里的会话（消息、任务计时运行段）是权威的，别拿库里落后的副本盖掉
+        if (session.isGenerating) return
         val conversation = conversationRepo.getConversationById(conversationId)
         if (conversation != null) {
             updateConversation(conversationId, conversation)

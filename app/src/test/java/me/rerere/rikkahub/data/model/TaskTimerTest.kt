@@ -67,12 +67,35 @@ class TaskTimerTest {
     }
 
     @Test
-    fun `normalized after load truncates dangling segment`() {
+    fun `normalized after load keeps same-process running segment`() {
         val t = newTaskTimer("x", 10, t0)
-        val loaded = t.normalizedAfterLoad()
+        // 同一进程读回：运行段还活着，不动 elapsed
+        val loaded = t.normalizedAfterLoad(t.runToken)
+        assertTrue(loaded.running)
+        assertEquals(60_000L, loaded.elapsedAt(t0 + 60_000L))
+    }
+
+    @Test
+    fun `normalized after load truncates dangling segment from a dead process`() {
+        val t = newTaskTimer("x", 10, t0)
+        // 进程被杀留下的运行段：run token 不是本进程的，按 lastActiveAtMs 截断成暂停
+        val loaded = t.normalizedAfterLoad(t.runToken + 1)
         assertFalse(loaded.running)
-        // 重启后看到的状态按 lastActiveAtMs 截断，不把进程死掉的时间算进去
         assertEquals(0L, loaded.elapsedAt(t0 + 9_999_999L))
+    }
+
+    @Test
+    fun `ticked heartbeat advances persisted elapsed and segment start`() {
+        val t = newTaskTimer("x", 10, t0)
+        val ticked = t.tickedAt(t0 + 30_000L)
+        assertTrue(ticked.running)
+        assertEquals(30_000L, ticked.elapsedMs)
+        assertEquals(t0 + 30_000L, ticked.segmentStartMs)
+        // 结算后继续计时仍从 30s 接着走
+        assertEquals(45_000L, ticked.elapsedAt(t0 + 45_000L))
+        // 暂停态不动
+        val paused = ticked.pausedAt(t0 + 40_000L)
+        assertEquals(paused, paused.tickedAt(t0 + 99_000L))
     }
 
     @Test
