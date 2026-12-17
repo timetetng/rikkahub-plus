@@ -58,6 +58,7 @@ import java.util.Locale
 fun LogPage() {
     var logs by remember { mutableStateOf(Logging.getRecentLogs()) }
     var requestLoggingEnabled by remember { mutableStateOf(Logging.isRequestLoggingEnabled()) }
+    val prefContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -88,6 +89,8 @@ fun LogPage() {
             onRequestLoggingChange = {
                 requestLoggingEnabled = it
                 Logging.setRequestLoggingEnabled(it)
+                prefContext.getSharedPreferences("http_request_log", android.content.Context.MODE_PRIVATE)
+                    .edit().putBoolean("enabled", it).apply()
             },
             modifier = Modifier
                 .fillMaxSize()

@@ -40,6 +40,14 @@ object Logging {
     @Volatile
     private var requestLoggingEnabled = false
 
+    /** 额外落盘的接收者（如把请求日志写到文件），在调用线程上执行，失败不影响内存日志。 */
+    @Volatile
+    private var sink: ((LogEntry) -> Unit)? = null
+
+    fun setSink(s: ((LogEntry) -> Unit)?) {
+        sink = s
+    }
+
     fun log(tag: String, message: String) {
         addLog(LogEntry.TextLog(tag = tag, message = message))
     }
@@ -62,6 +70,7 @@ object Logging {
                 recentLogs.removeLastOrNull()
             }
         }
+        runCatching { sink?.invoke(entry) }
     }
 
     fun getRecentLogs(): List<LogEntry> {

@@ -63,6 +63,12 @@ class RikkaHubApp : Application() {
         }.onFailure { Log.w("SelMenu", "flag read failed", it) }
         trace("onCreate start")
         me.rerere.rikkahub.utils.RhLog.init(this)
+        me.rerere.rikkahub.data.ai.RequestLogFile.init(this)
+        // 请求记录开关跨重启保留，否则重开 app 就静默失效
+        runCatching {
+            val prefs = getSharedPreferences("http_request_log", MODE_PRIVATE)
+            me.rerere.common.android.Logging.setRequestLoggingEnabled(prefs.getBoolean("enabled", false))
+        }
         try {
             startKoin {
                 trace("koin config")
