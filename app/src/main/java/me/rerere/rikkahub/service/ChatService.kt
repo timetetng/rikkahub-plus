@@ -247,15 +247,18 @@ class ChatService(
             override fun current(): TaskTimerState =
                 getConversationFlow(conversationId).value.taskTimer
 
-            override suspend fun mutate(transform: (TaskTimerState) -> TaskTimerState): TaskTimerState {
-                val current = getConversationFlow(conversationId).value
-                val next = transform(current.taskTimer)
-                if (next != current.taskTimer) {
-                    updateConversation(conversationId, current.copy(taskTimer = next))
-                    enqueueCheckpoint(conversationId)
+            override suspend fun mutate(transform: (TaskTimerState) -> TaskTimerState): TaskTimerState =
+                // GenerationHandler 的 flow 跑在 Dispatchers.IO，ChatService 收集 GenerationChunk 在 Main 上
+                // 读改写 Conversation.state；这里也必须回到 Main，否则会和收集器的 read-modify-write 互相覆盖
+                withContext(Dispatchers.Main.immediate) {
+                    val current = getConversationFlow(conversationId).value
+                    val next = transform(current.taskTimer)
+                    if (next != current.taskTimer) {
+                        updateConversation(conversationId, current.copy(taskTimer = next))
+                        enqueueCheckpoint(conversationId)
+                    }
+                    next
                 }
-                return next
-            }
 
             override suspend fun lastUserAtMs(): Long? =
                 lastUserMessageAtMs(conversationId).takeIf { it > 0L }
@@ -1873,8 +1876,10 @@ class ChatService(
                 params = backgroundTextGenerationParams(model),
             )
 
-            // 生成完，conversation可能不是最新了，因此需要重新获取
-            conversationRepo.getConversationById(conversation.id)?.let {
+            // 生成完，conversation可能不是最新了；内存态比 DB 新，优先后者
+            val latestConversation = sessions[conversationId]?.state?.value
+                ?: conversationRepo.getConversationById(conversation.id)
+            latestConversation?.let {
                 saveConversation(
                     conversationId,
                     it.copy(title = result.message.toText().trim())
@@ -1904,11 +1909,13 @@ class ChatService(
                 ?: return@runCatching
             val provider = model.findProvider(settings.providers) ?: return@runCatching
 
-            sessions[conversationId]?.let { session ->
-                updateConversation(
-                    conversationId,
-                    session.state.value.copy(chatSuggestions = emptyList())
-                )
+            withContext(Dispatchers.Main.immediate) {
+                sessions[conversationId]?.let { session ->
+                    updateConversation(
+                        conversationId,
+                        session.state.value.copy(chatSuggestions = emptyList())
+                    )
+                }
             }
 
             val providerHandler = providerManager.getProviderByType(provider)
@@ -1928,8 +1935,9 @@ class ChatService(
                 result.message.toText().split("\n").map { it.trim() }
                     .filter { it.isNotBlank() }
 
-            val latestConversation = conversationRepo.getConversationById(conversationId)
-                ?: sessions[conversationId]?.state?.value
+            // 内存里的会话可能比 DB 新（taskTimer/新消息还在增量 checkpoint 之前），优先取内存
+            val latestConversation = sessions[conversationId]?.state?.value
+                ?: conversationRepo.getConversationById(conversationId)
                 ?: conversation
             saveConversation(
                 conversationId,
@@ -2399,7 +2407,9 @@ class ChatService(
         }
 
         val updatedConversation = sanitized.copy()
-        updateConversation(conversationId, updatedConversation)
+        withContext(Dispatchers.Main.immediate) {
+            updateConversation(conversationId, updatedConversation)
+        }
 
         if (!exists) {
             conversationRepo.insertConversation(updatedConversation)
