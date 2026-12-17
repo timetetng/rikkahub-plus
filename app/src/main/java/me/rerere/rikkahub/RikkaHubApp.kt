@@ -96,6 +96,9 @@ class RikkaHubApp : Application() {
         // Init QuickJS native library
         QuickJSLoader.init()
         trace("quickjs done")
+        // 插件层 v0：扫描 filesDir/plugins 并加载 JS 插件（需在 QuickJSLoader.init 之后）
+        runCatching { get<me.rerere.rikkahub.plugin.PluginManager>().initAsync() }
+            .onFailure { trace("plugin init FAILED: ${it.message}") }
 
 
         // delete temp files

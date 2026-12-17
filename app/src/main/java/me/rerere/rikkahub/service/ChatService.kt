@@ -234,6 +234,7 @@ class ChatService(
     private val skillManager: SkillManager,
     private val envJobWatcher: EnvJobWatcher,
     private val acpRuntime: AcpRuntime,
+    private val pluginManager: me.rerere.rikkahub.plugin.PluginManager,
 ) {
     // workspace 系统提示注入 (依赖 workspaceRepository, 故在类内构造)
     private val workspaceReminderTransformer = WorkspaceReminderTransformer(workspaceRepository)
@@ -1492,6 +1493,7 @@ class ChatService(
                     memoryRepository.getMemoriesOfAssistant(assistant.id.toString())
                 },
                 contextNudge = contextNudge,
+                pluginPromptSections = pluginManager.promptSections(),
                 timerRuntime = timerRuntime,
                 lastUserAtMsProvider = { lastUserAtMs },
                 inputTransformers = buildList {
@@ -1593,6 +1595,7 @@ class ChatService(
                             )
                         )
                     }
+                    addAll(pluginManager.tools())
                 }.let { built ->
                     if (assistant.localTools.contains(LocalToolOption.Codemode)) {
                         built + createCodemodeTool({ built }, assistant.toolExecTimeout.toLong())
@@ -2076,11 +2079,13 @@ class ChatService(
                         )
                     )
                 }
+                addAll(pluginManager.tools())
             }.let { built ->
                 if (assistant.localTools.contains(LocalToolOption.Codemode)) {
                     built + createCodemodeTool({ built }, assistant.toolExecTimeout.toLong())
                 } else built
             },
+            pluginPromptSections = pluginManager.promptSections(),
             inputTransformers = buildList {
                 addAll(inputTransformers)
                 add(templateTransformer)

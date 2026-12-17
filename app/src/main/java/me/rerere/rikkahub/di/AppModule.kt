@@ -9,6 +9,7 @@ import me.rerere.rikkahub.data.ai.tools.LocalTools
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import me.rerere.rikkahub.plugin.PluginManager
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.ui.floating.ChatFloatingWindows
 import me.rerere.rikkahub.service.ChatNotificationManager
@@ -112,6 +113,10 @@ val appModule = module {
     }
 
     single {
+        PluginManager(get())
+    }
+
+    single {
         ChatService(
             context = get(),
             appScope = get(),
@@ -129,6 +134,7 @@ val appModule = module {
             skillManager = get(),
             envJobWatcher = get(),
             acpRuntime = get(),
+            pluginManager = get(),
         )
     }
 

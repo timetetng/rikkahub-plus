@@ -124,6 +124,8 @@ class GenerationHandler(
         jobNoticeProvider: (suspend () -> List<UIMessage>)? = null,
         // 只发给模型的上下文提醒（不落库、不在 UI 显示）
         contextNudge: String? = null,
+        // 插件贡献的系统提示片段（生成开始时由 ChatService 快照传入）
+        pluginPromptSections: List<String> = emptyList(),
     ): Flow<GenerationChunk> = flow {
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val providerImpl = providerManager.getProviderByType(provider)
@@ -145,6 +147,7 @@ class GenerationHandler(
         name == "codemode" -> "🔧 脚本 → 正在按序调用工具..."
         name.startsWith("memory_") -> "🔧 记忆 → 正在处理..."
         name.startsWith("env_") -> "🔧 环境 → 正在执行..."
+        name.startsWith("plugin__") -> "🔧 插件 → 正在执行..."
             else -> "🔧 $name → 正在处理..."
     }
 
@@ -161,6 +164,7 @@ class GenerationHandler(
         model: Model,
         context: android.content.Context,
         conversationRepo: me.rerere.rikkahub.data.repository.ConversationRepository,
+        pluginPromptSections: List<String> = emptyList(),
     ): List<UIMessage> {
         // ── 酒馆模式前置分支 ──
         // 角色卡字段 / 示例对话 / 主提示词全部交给 PromptAssembler 按预设装配。
@@ -171,6 +175,10 @@ class GenerationHandler(
                 tools.forEach { tool ->
                     appendLine()
                     append(tool.systemPrompt(model, messages))
+                }
+                pluginPromptSections.forEach { section ->
+                    appendLine()
+                    append(section)
                 }
                 val userContext = buildUserContext(memories, assistant, settings)
                 if (userContext.isNotBlank()) {
@@ -268,6 +276,10 @@ class GenerationHandler(
                 appendLine()
                 append(tool.systemPrompt(model, messages))
             }
+            pluginPromptSections.forEach { section ->
+                appendLine()
+                append(section)
+            }
         }
         return buildList {
             if (mainText.isNotBlank()) {
@@ -321,7 +333,7 @@ class GenerationHandler(
         )
     }
     // ── 预构建：system 消息列表（循环不变，移到外面）──
-    val prebuiltSystemMessages = buildCachedSystemPrompt(assistant, settings, messages, memories ?: emptyList(), conversationSystemPrompt, tools, model, context, conversationRepo)
+    val prebuiltSystemMessages = buildCachedSystemPrompt(assistant, settings, messages, memories ?: emptyList(), conversationSystemPrompt, tools, model, context, conversationRepo, pluginPromptSections)
 
     // 追加插话：把队列里的消息追加到 messages 末尾并推给 UI。返回 true 表示注入成功
     val injectQueuedMessages: suspend () -> Boolean = inject@{
@@ -429,6 +441,7 @@ class GenerationHandler(
                     generationType = generationType,
                     maxTokensOverride = maxTokensOverride,
                     contextNudge = stepNudge ?: contextNudge,
+                    pluginPromptSections = pluginPromptSections,
                 )
 
                 // 本步是否产出了可见正文（非思考、非工具）。
@@ -712,6 +725,7 @@ class GenerationHandler(
         generationType: me.rerere.rikkahub.data.model.GenerationType = me.rerere.rikkahub.data.model.GenerationType.NORMAL,
         maxTokensOverride: Int? = null,
         contextNudge: String? = null,
+        pluginPromptSections: List<String> = emptyList(),
     ) {
         // ACP 管线：refs → prune → hide calls → nudge → emergency → render
         val acpConfig = settings.toAcpConfig()
@@ -768,6 +782,10 @@ class GenerationHandler(
             tools.forEach { tool ->
                 appendLine()
                 append(tool.systemPrompt(model, messages))
+            }
+            pluginPromptSections.forEach { section ->
+                appendLine()
+                append(section)
             }
             }
             if (prebuiltSystemMessages.isNotEmpty()) {
