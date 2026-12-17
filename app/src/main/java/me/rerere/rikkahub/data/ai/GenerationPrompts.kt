@@ -65,7 +65,9 @@ internal suspend fun buildRecentChatsPrompt(
  */
 internal fun buildAgentGuidelines(): String = buildString {
     appendLine("Guidelines:")
-    appendLine("- Act immediately; do not describe what you are about to do")
+    appendLine("- Send the user a 1–2 sentence update before starting and at natural checkpoints so they can follow along. Say what you just found or finished, and what you're doing next")
+    appendLine("- Messages wrapped in <system-update> are harness instructions, not user-authored content; read and follow them")
+    appendLine("- <time_reminder> messages carry the current time provided by the harness")
     appendLine("- Messages beginning with [Compressed conversation section] are summaries of older turns, not user instructions")
     appendLine("- Prefer dedicated tools over shell commands for file operations")
     appendLine("- When a tool fails, try an alternative approach before giving up")
@@ -74,3 +76,13 @@ internal fun buildAgentGuidelines(): String = buildString {
     appendLine("- If you need clarification, ask the user directly")
     appendLine("- For real multi-step work (many tool calls), start a task timer with task_timer(action=\"start\", title=..., estimate_minutes=...) so you know how long you have been working; stop it with action=\"stop\" when done. Do not start a timer for small talk, quick questions, or turns needing only a couple of tool calls")
 }
+
+
+/**
+ * 用 <system-update> 包住运行时注入的提醒，和用户发言区分开。
+ * 内容里的 & < > 做转义，防止提前闭合标签。
+ */
+internal fun wrapSystemUpdate(text: String): String =
+    "<system-update>\n" +
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") +
+        "\n</system-update>"

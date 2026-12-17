@@ -811,7 +811,7 @@ class GenerationHandler(
             addAll(limitedChat.withMessageNames())
             // 上下文提醒只进发送视图，不落到消息列表/UI
             if (!effectiveNudge.isNullOrBlank()) {
-                add(UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text(effectiveNudge))))
+                add(UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text(wrapSystemUpdate(effectiveNudge)))))
             }
         }.let { base ->
             val persona = settings.personas.find { it.id == settings.activePersonaId }
