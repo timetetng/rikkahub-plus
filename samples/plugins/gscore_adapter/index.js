@@ -193,6 +193,18 @@ function contentToParts(content) {
   return parts;
 }
 
+function isForMe(msg) {
+  // GScore 的定时/广播任务会把每条推送挨个塞给所有在线适配器，这里只收发给自己的私聊。
+  var b = msg.bot_id;
+  if (b !== undefined && b !== null && String(b) !== "" && String(b) !== botId()) return false;
+  if (String(msg.target_type || "") !== "direct") return false;
+  var tid = msg.target_id;
+  if (tid !== undefined && tid !== null && String(tid) !== "") {
+    if (String(tid) !== userId()) return false;
+  }
+  return true;
+}
+
 function handleGScoreMessage(raw) {
   var msg;
   try {
@@ -206,6 +218,7 @@ function handleGScoreMessage(raw) {
   if (firstType.indexOf("log_") === 0) return;
   if (firstType.indexOf("excute_") === 0) return;
   if (firstType === "recall_message_id") return;
+  if (!isForMe(msg)) return;
   var parts = contentToParts(msg.content);
   if (!parts.length) return;
 
