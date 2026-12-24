@@ -693,25 +693,34 @@ class ChatService(
                     messageNodes = currentConversation.messageNodes + userMessage.toMessageNode(),
                 )
                 saveConversation(conversationId, newConversation)
+                val pluginExtra = buildJsonObject {
+                    put("messageId", userMessage.id.toString())
+                    put(
+                        "text",
+                        processedContent.filterIsInstance<UIMessagePart.Text>()
+                            .joinToString("\n") { it.text }
+                    )
+                    put("parts", buildPluginPartsJson(context, processedContent))
+                }
                 runCatching {
                     pluginManager.emitGlobalEvent(
                         event = "user.message",
                         conversationId = conversationId,
                         assistantId = currentConversation.assistantId,
-                        extra = buildJsonObject {
-                            put("messageId", userMessage.id.toString())
-                            put(
-                                "text",
-                                processedContent.filterIsInstance<UIMessagePart.Text>()
-                                    .joinToString("\n") { it.text }
-                            )
-                            put("parts", buildPluginPartsJson(context, processedContent))
-                        },
+                        extra = pluginExtra,
                     )
                 }.onFailure { Log.w(TAG, "emit user.message failed: ${it.message}") }
 
-                // 开始补全
-                if (answer) {
+                // 开始补全；插件可接管这条消息（返回 true 则跳过模型回复）
+                val intercepted = answer && runCatching {
+                    pluginManager.interceptUserMessage(
+                        enabledPluginIds = assistant.enabledPlugins,
+                        conversationId = conversationId,
+                        assistantId = currentConversation.assistantId,
+                        extra = pluginExtra,
+                    )
+                }.onFailure { Log.w(TAG, "plugin intercept failed: ${it.message}") }.getOrDefault(false)
+                if (answer && !intercepted) {
                     handleMessageComplete(conversationId)
                 }
 
@@ -823,7 +832,11 @@ class ChatService(
             if (!request.modelVisible) add(UIMessageAnnotation.PluginHiddenFromModel)
         }
         return UIMessage(
-            role = if (request.role == "system") MessageRole.SYSTEM else MessageRole.USER,
+            role = when (request.role) {
+                "system" -> MessageRole.SYSTEM
+                "assistant" -> MessageRole.ASSISTANT
+                else -> MessageRole.USER
+            },
             parts = request.parts,
             annotations = annotations,
         )

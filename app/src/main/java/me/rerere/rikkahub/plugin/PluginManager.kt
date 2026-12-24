@@ -480,6 +480,37 @@ class PluginManager(
         }
     }
 
+    /**
+     * 用户消息落库后、触发生成前询问启用插件是否接管这条消息（返回 true 则不触发模型回复）。
+     * payload 字段与 user.message 事件一致：conversationId/assistantId/text/parts。
+     */
+    suspend fun interceptUserMessage(
+        enabledPluginIds: Set<String>,
+        conversationId: Uuid? = null,
+        assistantId: Uuid? = null,
+        extra: JsonObject = JsonObject(emptyMap()),
+    ): Boolean {
+        if (enabledPluginIds.isEmpty()) return false
+        val candidates = runtimes.values
+            .filter { it.manifest.id in enabledPluginIds && it.lastError == null && it.handlesUserMessageInterceptor }
+            .sortedBy { it.manifest.id }
+        if (candidates.isEmpty()) return false
+        val payload = buildJsonObject {
+            put("conversationId", conversationId?.let { JsonPrimitive(it.toString()) } ?: JsonNull)
+            put("assistantId", assistantId?.let { JsonPrimitive(it.toString()) } ?: JsonNull)
+            extra.forEach { (key, value) -> put(key, value) }
+        }
+        val payloadJson = payload.toString()
+        var handled = false
+        candidates.forEach { runtime ->
+            val result = runCatching { runtime.interceptUserMessage(payloadJson) }
+                .onFailure { Log.w(TAG, "plugin ${runtime.manifest.id} intercept failed: ${it.message}") }
+                .getOrDefault(false)
+            if (result) handled = true
+        }
+        return handled
+    }
+
     suspend fun delete(dirName: String): String? = mutex.withLock {
         val root = runCatching { pluginsDir.canonicalFile }.getOrNull() ?: return@withLock "无法访问插件目录"
         val dir = File(pluginsDir, dirName)

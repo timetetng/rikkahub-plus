@@ -1,0 +1,51 @@
+{
+  "id": "gscore_adapter",
+  "name": "GScore 适配器",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "把以 ww/core 开头的消息转发给 GScore（WebSocket），并把 GScore 返回的多条消息注入当前会话；被接管的消息不触发模型回复",
+  "main": "index.js",
+  "permissions": [
+    "storage",
+    "settings",
+    "message",
+    "ws:ws://127.0.0.1:18765"
+  ],
+  "settings": [
+    {
+      "key": "wsUrl",
+      "label": "GScore WebSocket 地址",
+      "type": "string",
+      "description": "走本机 ssh 隧道：ws://127.0.0.1:18765/ws/<bot_id>?token=<WS_TOKEN>",
+      "default": "ws://127.0.0.1:18765/ws/rikkahub?token=lsb//332211"
+    },
+    {
+      "key": "prefixes",
+      "label": "命令前缀",
+      "type": "string",
+      "description": "逗号分隔，命中任意前缀的消息转给 GScore 且不触发模型回复",
+      "default": "ww,core"
+    },
+    {
+      "key": "userId",
+      "label": "GScore user_id",
+      "type": "string",
+      "description": "上报给 GScore 的用户 ID（QQ 号），用于复用 GScore 里的 UID 绑定",
+      "default": "1481273488"
+    },
+    {
+      "key": "userPm",
+      "label": "user_pm",
+      "type": "number",
+      "description": "用户权限等级（6 普通用户，3 管理员，2 主人）",
+      "default": "6"
+    },
+    {
+      "key": "botId",
+      "label": "bot_id",
+      "type": "string",
+      "description": "GScore 适配器连接标识（ws 路径里的 <bot_id>）",
+      "default": "rikkahub"
+    }
+  ]
+}

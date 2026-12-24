@@ -62,7 +62,9 @@ class PluginHostBridgeImpl(
 
     override fun injectMessage(request: PluginInjectMessageRequest): String? {
         if (request.parts.isEmpty()) return "parts is required"
-        if (request.role != "user" && request.role != "system") return "role must be user or system"
+        if (request.role != "user" && request.role != "system" && request.role != "assistant") {
+            return "role must be user, system or assistant"
+        }
         return if (messageBus.tryEnqueue(request)) null else "message queue full"
     }
 }

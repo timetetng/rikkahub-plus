@@ -50,6 +50,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -68,8 +71,18 @@ private const val TAG = "JsPluginRuntime"
 private const val PLUGIN_MEMORY_LIMIT_BYTES = 64 * 1024 * 1024
 private const val MAX_TOOL_IMAGE_BASE64_CHARS = 4 * 1024 * 1024
 private const val TRANSFORMER_TIMEOUT_MS = 5_000L
+private const val INTERCEPT_TIMEOUT_MS = 3_000L
 private const val ASYNC_TOOL_TIMEOUT_MS = 600_000L
 private const val MAX_PLUGIN_MODULE_BYTES = 8 * 1024 * 1024
+
+private val WS_CLIENT: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
+        .build()
+}
 
 internal data class PluginToolMeta(
     val name: String,
@@ -114,6 +127,7 @@ internal class JsPluginRuntime(
     private val eventNames = mutableSetOf<String>()
     private var inputTransformerRegs = 0
     private var outputTransformerRegs = 0
+    private var interceptorRegs = 0
 
     @Volatile
     private var toolMetas: List<PluginToolMeta> = emptyList()
@@ -131,6 +145,9 @@ internal class JsPluginRuntime(
     private var outputTransformerCount: Int = 0
 
     @Volatile
+    private var interceptorCount: Int = 0
+
+    @Volatile
     override var lastError: String? = null
         private set
 
@@ -138,6 +155,8 @@ internal class JsPluginRuntime(
     private val fetchSeq = AtomicLong(0)
     private val streamJobs = ConcurrentHashMap<String, Job>()
     private val streamSeq = AtomicLong(0)
+    private val wsSeq = AtomicLong(0)
+    private val sockets = ConcurrentHashMap<String, WebSocket>()
     private val attachmentSeq = AtomicLong(0)
     private val sessionSeq = AtomicLong(0)
     private val aiSeq = AtomicLong(0)
@@ -158,6 +177,7 @@ internal class JsPluginRuntime(
     override val promptCount: Int get() = promptEntries.size
     override val handlesInputTransformer: Boolean get() = lastError == null && inputTransformerCount > 0
     override val handlesOutputTransformer: Boolean get() = lastError == null && outputTransformerCount > 0
+    override val handlesUserMessageInterceptor: Boolean get() = lastError == null && interceptorCount > 0
 
     override suspend fun start(): Unit = withContext(dispatcher) {
         try {
@@ -194,11 +214,12 @@ internal class JsPluginRuntime(
             registeredEvents = eventNames.toSet()
             inputTransformerCount = inputTransformerRegs
             outputTransformerCount = outputTransformerRegs
+            interceptorCount = interceptorRegs
         }
         Log.i(
             TAG,
             "plugin ${manifest.id} loaded: tools=${toolMetas.size} prompts=${promptEntries.size} " +
-                "events=${registeredEvents.size} transformers=${inputTransformerCount}/${outputTransformerCount} err=$lastError"
+                "events=${registeredEvents.size} transformers=${inputTransformerCount}/${outputTransformerCount} interceptors=$interceptorCount err=$lastError"
         )
     }
 
@@ -283,6 +304,11 @@ internal class JsPluginRuntime(
             }
         }
 
+        "register_interceptor" -> {
+            synchronized(lock) { interceptorRegs++ }
+            okJson()
+        }
+
         "log" -> {
             val msg = runCatching {
                 json.parseToJsonElement(payload).jsonObject["msg"]?.jsonPrimitive?.contentOrNull
@@ -308,6 +334,9 @@ internal class JsPluginRuntime(
         "http_fetch" -> handleHttpFetch(payload)
         "http_stream_start" -> handleHttpStreamStart(payload)
         "http_stream_cancel" -> handleHttpStreamCancel(payload)
+        "ws_open" -> handleWsOpen(payload)
+        "ws_send" -> handleWsSend(payload)
+        "ws_close" -> handleWsClose(payload)
         "module_resolve" -> moduleResolve(payload)
         "module_read" -> moduleRead(payload)
         "notify" -> handleNotify(payload)
@@ -502,6 +531,8 @@ internal class JsPluginRuntime(
             var __rikka_transformers = { input: [], output: [] };
             var __rikka_fetch_resolvers = {};
             var __rikka_streams = {};
+            var __rikka_sockets = {};
+            var __rikka_interceptors = [];
             var __rikka_timers = {};
             var __rikka_timer_repeat = {};
             var __rikka_event_counts = {};
@@ -581,6 +612,13 @@ internal class JsPluginRuntime(
                 __rikka_transformers.output.push(fn);
                 return true;
               },
+              addUserMessageInterceptor: function (fn) {
+                if (typeof fn !== "function") throw new Error("addUserMessageInterceptor: function required");
+                var r = JSON.parse(__host_call("register_interceptor", "{}"));
+                if (r && r.ok === false) throw new Error("addUserMessageInterceptor: " + (r.error || "failed"));
+                __rikka_interceptors.push(fn);
+                return true;
+              },
               log: function (a, b) {
                 var msg = (b === undefined) ? String(a) : (String(a) + ": " + String(b));
                 __host_call("log", JSON.stringify({ msg: msg }));
@@ -614,6 +652,43 @@ internal class JsPluginRuntime(
                 };
                 __rikka_streams[id] = { handlers: h, handle: handle };
                 return handle;
+              },
+              ws: {
+                connect: function (req) {
+                  var handlers = req || {};
+                  var r;
+                  try {
+                    r = JSON.parse(__host_call("ws_open", JSON.stringify({
+                      url: handlers.url || "",
+                      headers: handlers.headers || null
+                    })));
+                  } catch (e) { throw new Error("ws.connect: " + String(e && e.message || e)); }
+                  if (r && r.error) throw new Error("ws.connect: " + r.error);
+                  if (!r || !r.id) throw new Error("ws.connect: bad host response");
+                  var id = r.id;
+                  var handle = {
+                    id: id,
+                    send: function (data, binary) {
+                      var res = JSON.parse(__host_call("ws_send", JSON.stringify({
+                        id: id,
+                        data: String(data),
+                        binary: !!binary
+                      })));
+                      if (res && res.error) throw new Error("ws.send: " + res.error);
+                      return true;
+                    },
+                    close: function (code, reason) {
+                      __host_call("ws_close", JSON.stringify({
+                        id: id,
+                        code: (typeof code === "number" ? code : 1000),
+                        reason: (reason === undefined || reason === null) ? "" : String(reason)
+                      }));
+                      return true;
+                    }
+                  };
+                  __rikka_sockets[id] = { handlers: handlers, handle: handle };
+                  return handle;
+                }
               },
               storage: {
                 get: function (key) {
@@ -976,6 +1051,62 @@ internal class JsPluginRuntime(
               try { fn(new Error(String(message || "fetchStream failed"))); } catch (e) { __rikka_client_error("stream.onError", e); }
             }
 
+            function __rikka_ws_open(id) {
+              var s = __rikka_sockets[id];
+              if (!s) return;
+              var fn = s.handlers && s.handlers.onOpen;
+              if (typeof fn !== "function") return;
+              try { fn(); } catch (e) { __rikka_client_error("ws.onOpen", e); }
+            }
+
+            function __rikka_ws_message(id, data, binary) {
+              var s = __rikka_sockets[id];
+              if (!s) return;
+              var fn = s.handlers && s.handlers.onMessage;
+              if (typeof fn !== "function") return;
+              try { fn(data, !!binary); } catch (e) { __rikka_client_error("ws.onMessage", e); }
+            }
+
+            function __rikka_ws_close(id, code, reason) {
+              var s = __rikka_sockets[id];
+              if (!s) return;
+              delete __rikka_sockets[id];
+              var fn = s.handlers && s.handlers.onClose;
+              if (typeof fn !== "function") return;
+              try { fn(code, reason); } catch (e) { __rikka_client_error("ws.onClose", e); }
+            }
+
+            function __rikka_ws_error(id, message) {
+              var s = __rikka_sockets[id];
+              if (!s) return;
+              delete __rikka_sockets[id];
+              var fn = s.handlers && s.handlers.onError;
+              if (typeof fn === "function") {
+                try { fn(new Error(String(message || "websocket failed"))); } catch (e) { __rikka_client_error("ws.onError", e); }
+              } else {
+                var onClose = s.handlers && s.handlers.onClose;
+                if (typeof onClose === "function") {
+                  try { onClose(1006, String(message || "")); } catch (e) { __rikka_client_error("ws.onClose", e); }
+                }
+              }
+            }
+
+            function __rikka_intercept_message(payloadJson) {
+              try {
+                var payload = JSON.parse(payloadJson || "{}");
+                var handled = false;
+                for (var i = 0; i < __rikka_interceptors.length; i++) {
+                  try {
+                    var r = __rikka_interceptors[i](payload);
+                    if (r === true || (r && r.handled === true)) handled = true;
+                  } catch (e) { __rikka_client_error("interceptor", e); }
+                }
+                return JSON.stringify({ ok: true, handled: handled });
+              } catch (e) {
+                return JSON.stringify({ ok: false, error: String(e && e.message || e) });
+              }
+            }
+
             globalThis.clearTimeout = function (id) { __rikka_clear_timer(id); };
             globalThis.clearInterval = function (id) { __rikka_clear_timer(id); };
 
@@ -1055,6 +1186,115 @@ internal class JsPluginRuntime(
         }
     }
 
+    /** ws:// / wss:// → http:// / https://，便于走 OkHttp 的 HttpUrl 解析与权限比较。 */
+    private fun canonicalizeWsUrl(text: String): String? {
+        val t = text.trim()
+        return when {
+            t.startsWith("ws://", ignoreCase = true) -> "http://" + t.substring(5)
+            t.startsWith("wss://", ignoreCase = true) -> "https://" + t.substring(6)
+            else -> null
+        }
+    }
+
+    private fun hasWsPermission(urlText: String): Boolean {
+        val target = canonicalizeWsUrl(urlText)?.toHttpUrlOrNull() ?: return false
+        return manifest.permissions.any { perm ->
+            if (!perm.startsWith("ws:")) return@any false
+            val allowed = canonicalizeWsUrl(perm.removePrefix("ws:"))?.toHttpUrlOrNull() ?: return@any false
+            if (allowed.scheme != target.scheme || allowed.host != target.host || allowed.port != target.port) {
+                return@any false
+            }
+            val prefix = allowed.encodedPath
+            prefix == "/" || target.encodedPath == prefix || target.encodedPath.startsWith(prefix.trimEnd('/') + "/")
+        }
+    }
+
+    private fun handleWsOpen(payload: String): String {
+        if (closed) return errorJson("plugin closed")
+        val obj = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull()
+            ?: return errorJson("bad ws request")
+        val url = obj["url"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return errorJson("ws url required")
+        if (canonicalizeWsUrl(url) == null) return errorJson("ws: url must start with ws:// or wss://")
+        if (!hasWsPermission(url)) return errorJson("permission denied: declare ws:<origin> in plugin.json")
+        val requestBuilder = Request.Builder().url(url)
+        val headers = obj["headers"] as? JsonObject
+        if (headers != null) {
+            if (headers.size > 32) return errorJson("ws: too many headers")
+            for ((name, value) in headers) {
+                val text = (value as? JsonPrimitive)?.contentOrNull ?: continue
+                val headerResult = runCatching { requestBuilder.header(name, text) }
+                if (headerResult.isFailure) return errorJson("ws: invalid header $name")
+            }
+        }
+        val id = "w${wsSeq.incrementAndGet()}"
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                postToPlugin("__rikka_ws_open(${JsonPrimitive(id)})")
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                postToPlugin("__rikka_ws_message(${JsonPrimitive(id)}, ${JsonPrimitive(text)}, false)")
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                postToPlugin("__rikka_ws_message(${JsonPrimitive(id)}, ${JsonPrimitive(bytes.utf8())}, true)")
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                sockets.remove(id, webSocket)
+                postToPlugin("__rikka_ws_close(${JsonPrimitive(id)}, $code, ${JsonPrimitive(reason)})")
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                sockets.remove(id, webSocket)
+                val message = t.message ?: t.toString()
+                Log.w(TAG, "plugin ${manifest.id} ws failed: $message")
+                postToPlugin("__rikka_ws_error(${JsonPrimitive(id)}, ${JsonPrimitive(message)})")
+            }
+        }
+        val socket = try {
+            WS_CLIENT.newWebSocket(requestBuilder.build(), listener)
+        } catch (t: Throwable) {
+            return errorJson("ws: ${t.message ?: "connect failed"}")
+        }
+        sockets[id] = socket
+        return buildJsonObject {
+            put("ok", true)
+            put("id", id)
+        }.toString()
+    }
+
+    private fun handleWsSend(payload: String): String {
+        val obj = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull()
+            ?: return errorJson("bad ws send request")
+        val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return errorJson("ws send: id required")
+        val socket = sockets[id] ?: return errorJson("ws send: not connected")
+        val data = obj["data"]?.jsonPrimitive?.contentOrNull ?: ""
+        val binary = obj["binary"]?.jsonPrimitive?.booleanOrNull ?: false
+        val accepted = if (binary) {
+            socket.send(data.toByteArray(Charsets.UTF_8).toByteString())
+        } else {
+            socket.send(data)
+        }
+        return if (accepted) okJson() else errorJson("ws send: queue full or closed")
+    }
+
+    private fun handleWsClose(payload: String): String {
+        val obj = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull()
+            ?: return errorJson("bad ws close request")
+        val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return errorJson("ws close: id required")
+        val socket = sockets[id] ?: return okJson()
+        val code = (obj["code"]?.jsonPrimitive?.intOrNull ?: 1000).coerceIn(1000, 4999)
+        val reason = obj["reason"]?.jsonPrimitive?.contentOrNull ?: ""
+        socket.close(code, reason)
+        return okJson()
+    }
+
     private fun handleNotify(payload: String): String {
         if (!hasPermission("notify")) return errorJson("permission denied: notify")
         val obj = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull()
@@ -1089,7 +1329,9 @@ internal class JsPluginRuntime(
         }
         if (parts.isEmpty()) return errorJson("parts is empty")
         val role = (obj["role"] as? JsonPrimitive)?.contentOrNull ?: "user"
-        if (role != "user" && role != "system") return errorJson("role must be user or system")
+        if (role != "user" && role != "system" && role != "assistant") {
+            return errorJson("role must be user, system or assistant")
+        }
         val rawConversationId = obj["conversationId"]
         val conversationId = when {
             rawConversationId == null || rawConversationId is JsonNull -> activeCallContext?.conversationId
@@ -1577,6 +1819,34 @@ internal class JsPluginRuntime(
         postToPlugin("__rikka_emit(${JsonPrimitive(event)}, ${JsonPrimitive(payloadJson)})", eventContext)
     }
 
+    override suspend fun interceptUserMessage(payloadJson: String): Boolean {
+        if (lastError != null || closed) return false
+        val raw = withTimeoutOrNull(INTERCEPT_TIMEOUT_MS) {
+            withContext(dispatcher) {
+                if (closed) return@withContext null
+                val c = ctx ?: return@withContext null
+                val payload = runCatching { json.parseToJsonElement(payloadJson).jsonObject }.getOrNull()
+                val cid = (payload?.get("conversationId") as? JsonPrimitive)?.contentOrNull
+                    ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+                val aid = (payload?.get("assistantId") as? JsonPrimitive)?.contentOrNull
+                    ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+                val prevContext = activeCallContext
+                if (cid != null || aid != null) activeCallContext = PluginCallContext(cid, aid)
+                try {
+                    c.evaluate("__rikka_intercept_message(${JsonPrimitive(payloadJson)})") as? String
+                } finally {
+                    activeCallContext = prevContext
+                }
+            }
+        }
+        if (raw == null) {
+            Log.w(TAG, "plugin ${manifest.id} interceptor timed out")
+            return false
+        }
+        val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return false
+        return obj["handled"]?.jsonPrimitive?.booleanOrNull == true
+    }
+
     override fun buildTools(context: PluginCallContext?): List<Tool> {
         if (lastError != null) return emptyList()
         return toolMetas.map { meta ->
@@ -1783,6 +2053,8 @@ internal class JsPluginRuntime(
         runCatching { fileService.close() }
         timerFutures.values.forEach { runCatching { it.cancel(false) } }
         timerFutures.clear()
+        sockets.values.forEach { runCatching { it.close(1000, "plugin closed") } }
+        sockets.clear()
         streamJobs.values.forEach { runCatching { it.cancel() } }
         streamJobs.clear()
         networkScope.cancel()

@@ -24,6 +24,7 @@ internal interface PluginRuntime {
     val promptCount: Int
     val handlesInputTransformer: Boolean
     val handlesOutputTransformer: Boolean
+    val handlesUserMessageInterceptor: Boolean get() = false
 
     suspend fun start()
     fun buildTools(context: PluginCallContext? = null): List<Tool>
@@ -31,6 +32,9 @@ internal interface PluginRuntime {
     suspend fun transformMessages(kind: String, messages: List<UIMessage>, tctx: TransformerContext): List<UIMessage>
     fun handlesEvent(event: String): Boolean
     fun postEvent(event: String, payloadJson: String)
+
+    /** 用户消息已落库后、触发生成前调用；返回 true 表示已接管，不触发模型回复。 */
+    suspend fun interceptUserMessage(payloadJson: String): Boolean = false
     fun updateSettings(values: JsonObject)
     fun readStorageValue(key: String): JsonElement?
     fun writeStorageValue(key: String, value: JsonElement)

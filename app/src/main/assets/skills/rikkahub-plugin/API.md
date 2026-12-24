@@ -1,6 +1,6 @@
 # API — 插件清单与 JS API
 
-**以本文件为准**：截至 2026-12-24（v3.0.0 / main），插件 JS 可用：工具（text/image/document/video/audio 多 part）、CommonJS 多文件模块（`require`/`module.exports`）、提示词片段、事件（on/off；含 app/屏幕/会话/user.message 全局事件）、定时器、`rikka.fetch`（重定向/二进制）、`rikka.fetchStream`（流式响应）、storage、`rikka.settings`、输入/输出 transformer、`rikka.notify`、`rikka.injectMessage`（text 或 parts）、`rikka.readAttachment`、`rikka.files`（落盘 + list/read）、`rikka.session`（只读会话）、`rikka.ai`（列模型/非流式 chat）、`rikka.assistants`（读助手卡）。另已接入 Kotlin/dex 插件（见第 7 节），能力与 JS 侧对齐：工具、提示词、事件、storage、settings、定时器、fetch/fetchStream、transformer、notify/injectMessage、files、session、ai、assistants。UI 插件 v1/v2：`plugin.json` 的 `ui.pages` / `ui.toolCards` 在本地虚拟域加载 `ui/` 静态页/工具卡，`window.rikka` 同步桥 + 异步 `fetch`/`files`/`readAttachment`，并支持 `ui.settingsEntries`（设置页入口）与 `ui.inputActions`（输入框快捷按钮）原生 slot。未实现的能力见文末，别当现有 API 写。
+**以本文件为准**：截至 2026-12-24（v3.0.0 / main），插件 JS 可用：工具（text/image/document/video/audio 多 part）、CommonJS 多文件模块（`require`/`module.exports`）、提示词片段、事件（on/off；含 app/屏幕/会话/user.message 全局事件）、定时器、`rikka.fetch`（重定向/二进制）、`rikka.fetchStream`（流式响应）、`rikka.ws`（WebSocket 客户端）、`rikka.addUserMessageInterceptor`（接管用户消息、不触发模型回复）、storage、`rikka.settings`、输入/输出 transformer、`rikka.notify`、`rikka.injectMessage`（text 或 parts，role 支持 user/system/assistant）、`rikka.readAttachment`、`rikka.files`（落盘 + list/read）、`rikka.session`（只读会话）、`rikka.ai`（列模型/非流式 chat）、`rikka.assistants`（读助手卡）。另已接入 Kotlin/dex 插件（见第 7 节），能力与 JS 侧对齐：工具、提示词、事件、storage、settings、定时器、fetch/fetchStream、transformer、notify/injectMessage（user/system）、files、session、ai、assistants；**ws 与 user message 拦截目前只有 JS 侧**。UI 插件 v1/v2：`plugin.json` 的 `ui.pages` / `ui.toolCards` 在本地虚拟域加载 `ui/` 静态页/工具卡，`window.rikka` 同步桥 + 异步 `fetch`/`files`/`readAttachment`，并支持 `ui.settingsEntries`（设置页入口）与 `ui.inputActions`（输入框快捷按钮）原生 slot。未实现的能力见文末，别当现有 API 写。
 
 ## 1. 目录与 plugin.json
 
@@ -25,7 +25,7 @@
 | `main` | string | `"index.js"` | 入口 JS 的相对路径，必须位于插件目录内且存在（`entry` 非空时不需要） |
 | `entry` | string | `""` | Kotlin/dex 插件入口类名；非空时改用 `DexPluginRuntime`，必须是 `RikkaPlugin` 实现且有无参构造 |
 | `dex` | string | `""` | dex 文件名（相对插件目录）；空则自动找 `plugin.dex` / `plugin.jar` / `plugin.apk` |
-| `permissions` | string[] | `[]` | 检查 `storage`、`settings`、`notify`、`message`、`media`、`files`、`session`、`ai`、`assistants` 与 `http:<origin>`（见下） |
+| `permissions` | string[] | `[]` | 检查 `storage`、`settings`、`notify`、`message`、`media`、`files`、`session`、`ai`、`assistants` 与 `http:<origin>`、`ws:<origin>`（见下） |
 | `settings` | object[] | `[]` | 可选，用户可在插件页编辑的配置项；字段 `key`（`^[a-zA-Z0-9_-]{1,48}$`）、`label`、`type`（string/boolean/number/select/model）、`description`、`default`、`options`（select 用 `{value,label}[]`） |
 | `ui` | object | `{}` | 可选 UI：`pages`（`{id,title,entry}`）、`toolCards`（`{tool,entry}`）、`settingsEntries`（page id 列表，设置页入口）、`inputActions`（page id 列表，输入框快捷按钮）；entry 必须为 `ui/...html` 且文件存在（见下） |
 
@@ -41,6 +41,7 @@
 - `"ai"` — 允许 `rikka.ai.listProviders/listModels/chat`；没有它 Promise 会被 reject `permission denied: ai`。
 - `"assistants"` — 允许 `rikka.assistants.list/current/get`；没有它 Promise 会被 reject `permission denied: assistants`。
 - `"http:<url>"` — 允许 `rikka.fetch` 访问该 origin。例：`"http:https://api.github.com"`、`"http:http://127.0.0.1:8765"`。规则：scheme、host、port 必须完全一致；路径是前缀（声明根 `/` 则整个 origin 都可访问；声明 `/v1` 则只允许 `/v1` 及 `/v1/...`）。
+- `"ws:<url>"` — 允许 `rikka.ws.connect` 连接该 origin。例：`"ws:ws://127.0.0.1:18765"`。规则同 `http:<url>`：scheme（ws/wss）、host、port 必须一致，路径按前缀匹配。
 
 其他：
 
@@ -82,7 +83,7 @@ Kotlin/dex 插件目录至少包含 `plugin.json` + dex 文件（`plugin.dex` / 
 - 宿主注入的全局：`rikka.*`、`setTimeout`/`setInterval`/`clearTimeout`/`clearInterval`。
 - 入口与每个模块被包在 CommonJS 函数里，参数为 `exports`、`module`、`require`、`__filename`、`__dirname`；顶层 `var`/`let`/`const` 是模块作用域（回调闭包可访问），不再是全局。
 - 没有：`queueMicrotask`、全局 `fetch`、`structuredClone`、ESM `import`/`export`、全局 `require`/`module`、`console`、文件系统。用 `rikka.fetch`、`rikka.log`，拆文件用 CommonJS `require`。
-- **注册类 API 要在顶层同步调用**（`registerTool`、`addSystemPromptSection`、`on`、`addInputTransformer`、`addOutputTransformer`）：启动 `evaluate` 结束时宿主会快照工具/提示词/事件/transformer 列表；之后在回调里再注册不会进入工具/提示词列表。`setTimeout`/`setInterval` 可在顶层或回调里调用。
+- **注册类 API 要在顶层同步调用**（`registerTool`、`addSystemPromptSection`、`on`、`addInputTransformer`、`addOutputTransformer`、`addUserMessageInterceptor`）：启动 `evaluate` 结束时宿主会快照工具/提示词/事件/transformer/interceptor 列表；之后在回调里再注册不会进入工具/提示词列表。`setTimeout`/`setInterval` 可在顶层或回调里调用。
 - 内部全局 `__host_call`、`__rikka_*` 是实现细节，别直接调用。
 
 ## 3. API
@@ -230,6 +231,43 @@ rikka.addOutputTransformer(function (messages, ctx) {
 - 5 秒超时只是协程等不到结果就放弃，QuickJS 没有 interrupt：同步死循环仍会占住插件线程；别写重计算。
 - transformer 运行时可能仍用同一插件线程，千万不要在其中调用自己的工具/等待自身事件。
 
+### `rikka.addUserMessageInterceptor(fn)`
+
+```js
+rikka.addUserMessageInterceptor(function (payload) {
+  // payload：与 user.message 事件相同 {conversationId, assistantId, messageId, text, parts}
+  if (payload.text.startsWith("cmd")) return true; // 接管：不触发模型回复
+  return false; // 交回宿主，正常触发模型回复
+});
+```
+
+- 在用户消息**已落库之后、触发生成之前**调用；返回 `true`（或 `{handled:true}`）表示该插件已接管这条消息，宿主跳过本次模型回复（不会调用 `handleMessageComplete`）。任一启用的插件返回 true 即接管；多个插件按 id 排序依次调用。
+- `fn` 必须**同步返回**（QuickJS 不支持在宿主里 await Promise；返回 Promise 视为未命中）。可同步调用 `rikka.ws`/`rikka.injectMessage`/`rikka.storage` 等同步 API；单次最多等 3 秒（超时按未命中处理）。`fn` 抛错只记 `client_error`，不影响其它插件。
+- payload 与 `user.message` 完全一致：`conversationId`、`assistantId`、`messageId`、`text`、`parts`（`{type:"text",text}`、`{type:"image"|"video"|"audio",url,mime?,size?}`、`{type:"document",url,fileName,mime?,size?}`）。
+- 不会阻止 `user.message` 事件派发（事件照常异步发出）；要避免重复处理，只用一个入口即可。
+- 注册要在顶层同步调用；宿主按助手的 `enabledPlugins` 过滤。
+
+### `rikka.ws`（WebSocket 客户端）
+
+```js
+var sock = rikka.ws.connect({
+  url: "ws://127.0.0.1:18765/ws/rikkahub?token=...", // 需要 permissions 含 "ws:<origin>"
+  headers: { "X-Test": "1" },                     // 可选，最多 32 个
+  onOpen: function () {},
+  onMessage: function (data, binary) { /* data 是 UTF-8 字符串；binary=true 表示二进制帧 */ },
+  onClose: function (code, reason) {},
+  onError: function (err) {} // 出错后连接终止，不会随后再调 onClose
+});
+sock.send("文本帧");                 // 发送文本帧
+sock.send("{\"a\":1}", true);       // 第二参 true = 二进制帧（UTF-8 编码）
+sock.close(1000, "bye");            // 可选 code/reason
+```
+
+- 同步 `connect()` 立即返回 handle（`{id, send(data, binary?), close(code?, reason?)}`）；参数/权限错直接 throw；网络/握手失败/被关闭走 `onError`/`onClose`。
+- 回调都在插件线程执行；`send` 同步进入 OkHttp 发送队列，返回 true；未连接/队列满 throw `ws.send: ...`。**没有自动重连**（插件自己 `onClose`/`onError` 里重连）。
+- 连接使用独立 OkHttpClient：关掉读超时，30s ping；连接超时 15s。`onMessage` 对二进制帧按 UTF-8 解码成字符串（GScore 等二进制 JSON 协议直接可用）。
+- `close()` 或卸载/重载插件、关闭 app 会关闭连接；关闭后不会再有回调。需在 `plugin.json` 的 `permissions` 声明 `ws:<origin>`。
+
 ### `rikka.off(id)` / `rikka.off(event, handler)`
 
 ```js
@@ -336,14 +374,14 @@ rikka.notify({ title: "可选标题", text: "正文", conversationId: "可选会
 rikka.injectMessage({
   text: "插件注入的消息",
   conversationId: "可选；省略时用当前工具/事件上下文",
-  role: "user",       // "user"（默认）或 "system"
+  role: "user",       // "user"（默认）、"system" 或 "assistant"
   persist: true,      // 是否写入会话并显示
   modelVisible: true, // 是否发给模型
   trigger: true       // 空闲时是否触发一次回复
 });
 ```
 
-- 需要 manifest `permissions` 含 `"message"`；否则 throw `permission denied: message`。`text` 必填非空白，`role` 只能是 `user`/`system`。
+- 需要 manifest `permissions` 含 `"message"`；否则 throw `permission denied: message`。`text` 必填非空白，`role` 只能是 `user`/`system`/`assistant`（assistant 用于插件代机器人回消息）。
 - `persist` 控制是否落库/显示；`modelVisible` 控制是否进入模型请求；`trigger` 控制空闲时是否自动开始生成。三者由插件自己组合，宿主只做封装：
   - 空闲且 `persist=true`：立即追加到会话并保存；`trigger=true` 再触发回复。
   - 空闲且 `persist=false`、`modelVisible=true`：挂到下一次生成的临时消息（不落库/不显示）；`trigger=true` 立即用这些消息开始生成，`trigger=false` 等下次生成。
@@ -512,6 +550,7 @@ clearInterval(iv);
 - 自定义事件、注册类的运行期热添加（顶层外的注册不进快照）。
 - fetch 流式请求上传（请求体仍是 2 MiB 一次性发出；响应流式已支持 `rikka.fetchStream`）。
 - 插件 JS 直接用 `rikka.settings.set` 写设置。
+- Websocket 只在 JS 侧支持（dex 插件暂无 `ws`；`addUserMessageInterceptor` 也仅 JS）。
 - 全局或跨助手 storage、插件间共享存储。
 - 插件文件删除 API（已支持 `save/begin` 写入、`list()` 列表、`read(id)` 读取；删除需卸载插件或手工清理）。
 - 模型 API 流式/embed/图片/TTS；UI 页面内 `injectMessage`、`settings.set`、文件选择器。
