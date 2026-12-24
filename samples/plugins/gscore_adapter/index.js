@@ -134,8 +134,12 @@ function flushPending() {
   }
 }
 
-function buildReceive(text) {
+function buildReceive(text, imageBase64) {
   var uid = userId();
+  var content = [{ type: "text", data: text }];
+  for (var i = 0; i < imageBase64.length; i++) {
+    content.push({ type: "image", data: "base64://" + imageBase64[i] });
+  }
   return {
     bot_id: botId(),
     bot_self_id: botId(),
@@ -145,7 +149,7 @@ function buildReceive(text) {
     user_id: uid,
     sender: { user_id: uid, nickname: "行简" },
     user_pm: userPm(),
-    content: [{ type: "text", data: text }]
+    content: content
   };
 }
 
@@ -245,7 +249,33 @@ rikka.addUserMessageInterceptor(function (payload) {
     lastConv = String(payload.conversationId);
     try { rikka.storage.set("lastConversationId", lastConv); } catch (e) {}
   }
-  sendRaw(JSON.stringify(buildReceive(text)));
+  var imageUrls = [];
+  var parts = Array.isArray(payload.parts) ? payload.parts : [];
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i] || {};
+    if (p.type === "image" && p.url) imageUrls.push(String(p.url));
+  }
+  if (imageUrls.length === 0) {
+    sendRaw(JSON.stringify(buildReceive(text, [])));
+    return true;
+  }
+  // 用户图片是 content:// 等本地引用，interceptor 要同步返回 true；
+  // 异步读附件后再发，不阻塞拦截，不影响不触发模型回复。
+  var jobs = imageUrls.map(function (url) {
+    return rikka.readAttachment(url).then(function (att) {
+      return att && att.base64 ? String(att.base64) : "";
+    }).catch(function (e) {
+      log("read image failed " + String(e && e.message || e));
+      return "";
+    });
+  });
+  Promise.all(jobs).then(function (list) {
+    var base64s = list.filter(function (b) { return b.length > 0; });
+    sendRaw(JSON.stringify(buildReceive(text, base64s)));
+  }).catch(function (e) {
+    log("image batch failed " + String(e && e.message || e));
+    sendRaw(JSON.stringify(buildReceive(text, [])));
+  });
   return true;
 });
 
