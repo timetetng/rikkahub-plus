@@ -1,0 +1,83 @@
+{
+  "id": "runtime_lab",
+  "name": "Runtime Lab",
+  "version": "0.5.0",
+  "apiVersion": 1,
+  "description": "验证事件、定时器、存储、fetch/流式 fetch、设置、多 part、transformer、通知、消息注入、readAttachment、files 落盘、session、模型/助手 API 与 UI 页面/工具卡片/原生入口的官方示例插件",
+  "main": "index.js",
+  "permissions": [
+    "storage",
+    "settings",
+    "http:https://api.github.com",
+    "http:http://127.0.0.1:8765",
+    "http:http://127.0.0.1:8766",
+    "notify",
+    "message",
+    "media",
+    "files",
+    "session",
+    "ai",
+    "assistants"
+  ],
+  "ui": {
+    "pages": [
+      {
+        "id": "home",
+        "title": "Runtime Lab",
+        "entry": "ui/index.html"
+      }
+    ],
+    "toolCards": [
+      {
+        "tool": "lab_stats",
+        "entry": "ui/stats-card.html"
+      }
+    ],
+    "settingsEntries": ["home"],
+    "inputActions": ["home"]
+  },
+  "settings": [
+    {
+      "key": "greeting",
+      "label": "问候语",
+      "type": "string",
+      "description": "lab_settings 返回的问候语",
+      "default": "hello"
+    },
+    {
+      "key": "verbose",
+      "label": "详细日志",
+      "type": "boolean",
+      "description": "预留开关",
+      "default": "true"
+    },
+    {
+      "key": "mode",
+      "label": "模式",
+      "type": "select",
+      "default": "a",
+      "options": [
+        {
+          "value": "a",
+          "label": "模式 A"
+        },
+        {
+          "value": "b",
+          "label": "模式 B"
+        }
+      ]
+    },
+    {
+      "key": "limit",
+      "label": "次数上限",
+      "type": "number",
+      "default": "3"
+    },
+    {
+      "key": "testModel",
+      "label": "测试模型",
+      "type": "model",
+      "description": "留空使用当前会话模型；不参与自动发送"
+    }
+  ]
+}

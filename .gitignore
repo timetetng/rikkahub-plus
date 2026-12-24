@@ -1,0 +1,27 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+**/build/
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+.cursor
+.history
+.kotlin
+__pycache__/
+build.log
+# 本地调研/验证报告，不推远程
+*research_*.json
+*验证报告*
+*_verification_report.*
+verification_report.*
+
+# ACP conformance tool deps
+tools/acp-conformance/node_modules/
+
+# codegraph local index
+.codegraph/

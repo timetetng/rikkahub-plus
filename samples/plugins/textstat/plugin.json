@@ -1,0 +1,9 @@
+{
+  "id": "textstat",
+  "name": "Text Stats",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "统计文本字符数、词数、行数",
+  "main": "index.js",
+  "permissions": []
+}

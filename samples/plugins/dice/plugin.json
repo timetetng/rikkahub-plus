@@ -1,0 +1,9 @@
+{
+  "id": "dice",
+  "name": "Dice",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "掷骰子与抛硬币",
+  "main": "index.js",
+  "permissions": []
+}

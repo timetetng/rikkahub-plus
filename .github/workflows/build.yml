@@ -1,0 +1,128 @@
+name: Build APK
+
+on:
+  # 只认版本 tag：v2.6.0 / v2.6.1 …（push 到 main 不再自动构建）
+  push:
+    tags:
+      - 'v*'
+  # 手动：验证能否编译 / 临时出包，不占版本号
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # 按 tag 发 Release 需要
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      # web 模块的 preBuild 会执行 `pnpm run build` 打包浏览器端界面（WebUI），必须先备好 Node + pnpm
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      # gradle 的 buildWebUi 任务只跑 build 不跑 install，需在此提前安装依赖
+      - name: Install web-ui dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Upgrade pip & setuptools (required for git+ packages)
+        run: pip install --upgrade pip setuptools wheel
+      - name: Force full Python reinstall (auto-update all packages)
+        run: rm -rf app/build/python $HOME/.gradle/caches/chaquopy*
+      - name: Pre-install setuptools for build
+        run: pip install --upgrade pip setuptools wheel 2>&1 | tail -3
+      - name: Write signing config
+        run: |
+          cat > local.properties << 'EOF'
+          storeFile=app.key
+          storePassword=android
+          keyAlias=androiddebugkey
+          keyPassword=android
+          EOF
+      - name: Discover and run model registry tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :ai:tasks --all --console=plain | tee ai-tasks.log
+          TASK=$(awk '/^test[^ ]*(UnitTest|HostTest) / {print $1; exit}' ai-tasks.log)
+          if [ -z "$TASK" ]; then
+            echo 'No host/unit test task is registered; tests have NOT run.'
+            exit 1
+          fi
+          ./gradlew ":ai:$TASK" --tests me.rerere.ai.registry.ModelRegistryTest --stacktrace
+      - name: Run app unit tests (ACP compression + env payload)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:testDebugUnitTest \
+            --tests 'me.rerere.rikkahub.data.compression.*' \
+            --tests 'me.rerere.rikkahub.data.ai.tools.EnvToolsPayloadTest' \
+            --tests 'me.rerere.rikkahub.data.ai.tools.ToolLocksTest' \
+            --tests 'me.rerere.rikkahub.data.model.TaskTimerTest' \
+            --tests 'me.rerere.rikkahub.data.ai.TaskTimerRuntimeTest' \
+            --tests 'me.rerere.rikkahub.data.ai.transformers.TimeReminderTransformerTest' \
+            --tests 'me.rerere.rikkahub.data.ai.GenerationPromptsTest' \
+            --tests 'me.rerere.rikkahub.plugin.PluginHttpStreamTest' \
+            --stacktrace 2>&1 | tee app-tests.log
+      - name: Upload app unit test log
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: app-unit-test-log
+          path: app-tests.log
+      - name: Build
+        run: |
+          chmod +x gradlew
+          rm -rf app/build/python/  # 清理之前失败构建的脏缓存
+          ./gradlew assembleRelease --no-build-cache --stacktrace 2>&1 | tee build.log
+          exit ${PIPESTATUS[0]}
+      - name: Upload build log
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log
+          path: build.log
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: rikkahub-plus-fresh
+          path: app/build/outputs/apk/release/*arm64-v8a*.apk
+
+      - name: Build sample dex plugin
+        run: ./gradlew :sample-dex-plugin:assembleDebug --no-build-cache --stacktrace
+
+      - name: Upload sample dex plugin
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: sample-dex-plugin
+          path: samples/dex-plugin/build/outputs/apk/debug/*.apk
+
+      - name: Rename APK for release (tag only)
+        if: success() && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/*arm64-v8a*.apk "dist/rikkahub-${GITHUB_REF_NAME}-arm64-v8a.apk"
+          ls -la dist
+
+      - name: Publish release (tag only)
+        if: success() && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk
+          generate_release_notes: true

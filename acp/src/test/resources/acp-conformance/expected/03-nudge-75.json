@@ -1,0 +1,187 @@
+[
+  {
+    "op": "processTurn",
+    "messages": [
+      {
+        "id": "id1",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"25\" type=\"text\">m00001</acp>\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "id": "id2",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"25\" type=\"text\">m00002</acp>\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "id": "id3",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"25\" type=\"text\">m00003</acp>\ncccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+        "id": "id4",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"25\" type=\"text\">m00004</acp>\ndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "id": "id5",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"25\" type=\"text\">m00005</acp>\neeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+        "id": "id6",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"25\" type=\"text\">m00006</acp>\nffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      {
+        "id": "id7",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"25\" type=\"text\">m00007</acp>\ngggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+      },
+      {
+        "id": "id8",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"25\" type=\"text\">m00008</acp>\nhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"
+      },
+      {
+        "id": "id9",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"25\" type=\"text\">m00009</acp>\niiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
+      },
+      {
+        "id": "id10",
+        "role": "assistant",
+        "contentType": "text",
+        "text": "<acp tokens=\"25\" type=\"text\">m00010</acp>\njjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj"
+      },
+      {
+        "id": "id11",
+        "role": "user",
+        "contentType": "text",
+        "text": "<acp tokens=\"3\" type=\"text\">m00011</acp>\nlast user"
+      }
+    ],
+    "state": {
+      "blocks": [],
+      "messageRefs": {
+        "byRaw": {
+          "u1": "m00001",
+          "a1": "m00002",
+          "u2": "m00003",
+          "a2": "m00004",
+          "u3": "m00005",
+          "a3": "m00006",
+          "u4": "m00007",
+          "a4": "m00008",
+          "u5": "m00009",
+          "a5": "m00010",
+          "u6": "m00011"
+        },
+        "byRef": {
+          "m00001": "id1",
+          "m00002": "id2",
+          "m00003": "id3",
+          "m00004": "id4",
+          "m00005": "id5",
+          "m00006": "id6",
+          "m00007": "id7",
+          "m00008": "id8",
+          "m00009": "id9",
+          "m00010": "id10",
+          "m00011": "id11"
+        }
+      },
+      "tokenSnapshot": {
+        "m00001": 25,
+        "m00002": 25,
+        "m00003": 25,
+        "m00004": 25,
+        "m00005": 25,
+        "m00006": 25,
+        "m00007": 25,
+        "m00008": 25,
+        "m00009": 25,
+        "m00010": 25,
+        "m00011": 3
+      },
+      "nudge": {
+        "lastPerMessageNudgeTokens": 16000,
+        "lastNudgeShownTokens": 0,
+        "baselineTokens": 0,
+        "anchors": {},
+        "lastShownByTier": {}
+      },
+      "stats": {
+        "tokensCompressed": 0,
+        "compressionCount": 0,
+        "absorbedTokens": 0,
+        "imagesShrunk": 0,
+        "imageBytesSaved": 0,
+        "imageTokensSaved": 0,
+        "storedCount": 0,
+        "retrievalCount": 0
+      },
+      "absorbed": [],
+      "rules": [],
+      "nextRuleId": 1,
+      "nextBlockId": 1,
+      "hiddenOrphanRefs": [],
+      "lastPassIds": [
+        "id1",
+        "id2",
+        "id3",
+        "id4",
+        "id5",
+        "id6",
+        "id7",
+        "id8",
+        "id9",
+        "id10",
+        "id11"
+      ]
+    },
+    "nudge": {
+      "shouldInject": false,
+      "reason": "OVER-LIMIT: usage 80% but no tier has effective compressible content (T1 effective 0, T2 0, T3 0) — nudge suppressed to avoid offering ranges below minCompressRange",
+      "compressibleRanges": [],
+      "protectedRanges": [],
+      "activeBlockSpans": [],
+      "tierTargetBlocks": [],
+      "contextUsage": 0.8,
+      "tier": null,
+      "breakdown": {
+        "usage": 0.8,
+        "growth": 0,
+        "growthReference": 16000,
+        "effectiveThreshold": 50000,
+        "nudgeGrowthTokens": 50000,
+        "growthFloor": 22500,
+        "hasPendingNudge": 0,
+        "overLimit": 1,
+        "emergencyOverride": 0,
+        "minPressureBenefit": 5000,
+        "pendingT1": 0,
+        "pendingT2": 0,
+        "pendingT3": 0,
+        "maxPending": 0
+      },
+      "contextBreakdown": {
+        "system": 0,
+        "tool": 0,
+        "summaries": 0,
+        "code": 0,
+        "text": 253,
+        "total": 16000,
+        "growth": 0
+      }
+    }
+  }
+]

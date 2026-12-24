@@ -1,0 +1,10 @@
+# Kotlin/dex 插件通过 DexClassLoader + Class.forName 按原始类名加载；
+# release 开启 optimization(R8) 时必须保留 plugin-api 的类名/成员，否则插件找不到接口。
+-keep class me.rerere.rikkahub.plugin.api.** { *; }
+
+# Kotlin 默认参数合成构造器与函数类型会出现在 plugin-api 的公开签名里；
+# 这些 Kotlin 标准库类名若被 R8 重命名，dex 插件调用 PluginHttpRequest(...) 等会因构造器描述符不匹配失败。
+-keep class kotlin.jvm.internal.DefaultConstructorMarker { *; }
+-keep class kotlin.jvm.functions.Function0 { *; }
+-keep class kotlin.jvm.functions.Function1 { *; }
+-keep class kotlin.jvm.functions.Function2 { *; }

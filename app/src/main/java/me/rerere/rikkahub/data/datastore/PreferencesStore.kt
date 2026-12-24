@@ -1,0 +1,944 @@
+package me.rerere.rikkahub.data.datastore
+
+import android.content.Context
+import android.util.Log
+import androidx.datastore.core.IOException
+import androidx.datastore.preferences.SharedPreferencesMigration
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import io.pebbletemplates.pebble.PebbleEngine
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ReasoningLevel
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.prompts.DEFAULT_COMPRESS_PROMPT
+import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
+import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SUGGESTION_PROMPT
+import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
+import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
+import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SELECTION_EXPLAIN_PROMPT
+import me.rerere.rikkahub.data.ai.prompts.LEARNING_MODE_PROMPT
+import me.rerere.asr.ASRProviderSetting
+import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV1Migration
+import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV2Migration
+import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
+import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV4Migration
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.AuthorNotePosition
+import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.data.model.GroupChat
+import me.rerere.rikkahub.data.model.InjectionPosition
+import me.rerere.rikkahub.data.model.Lorebook
+import me.rerere.rikkahub.data.model.Persona
+import me.rerere.rikkahub.data.model.PromptInjection
+import me.rerere.rikkahub.data.model.QuickMessage
+import me.rerere.rikkahub.data.model.Tag
+import me.rerere.rikkahub.data.model.parseAuthorNotePosition
+import me.rerere.rikkahub.data.sync.s3.S3Config
+import me.rerere.rikkahub.ui.theme.CustomTheme
+import me.rerere.rikkahub.ui.theme.PresetThemes
+import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.utils.toMutableStateFlow
+import me.rerere.search.SearchCommonOptions
+import me.rerere.search.SearchServiceOptions
+import me.rerere.tts.provider.TTSProviderSetting
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
+import kotlin.uuid.Uuid
+
+private const val TAG = "PreferencesStore"
+
+private val Context.settingsStore by preferencesDataStore(
+    name = "settings",
+    produceMigrations = { context ->
+        listOf(
+            PreferenceStoreV1Migration(),
+            PreferenceStoreV2Migration(),
+            PreferenceStoreV3Migration(),
+            PreferenceStoreV4Migration()
+        )
+    }
+)
+
+class SettingsStore(
+    context: Context,
+    scope: AppScope,
+) : KoinComponent {
+    companion object {
+        // 版本号
+        val VERSION = intPreferencesKey("data_version")
+
+        // UI设置
+        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val THEME_ID = stringPreferencesKey("theme_id")
+        val CUSTOM_THEMES = stringPreferencesKey("custom_themes")
+        val DISPLAY_SETTING = stringPreferencesKey("display_setting")
+        val DEVELOPER_MODE = booleanPreferencesKey("developer_mode")
+
+        // 模型选择
+        val FAVORITE_MODELS = stringPreferencesKey("favorite_models")
+        val SELECT_MODEL = stringPreferencesKey("chat_model")
+        val FAST_MODEL = stringPreferencesKey("fast_model")
+        val TITLE_MODEL = stringPreferencesKey("title_model")
+        val TRANSLATE_MODEL = stringPreferencesKey("translate_model")
+        val ENABLE_SUGGESTION = booleanPreferencesKey("enable_suggestion")
+        val SUGGESTION_MODEL = stringPreferencesKey("suggestion_model")
+        val IMAGE_GENERATION_MODEL = stringPreferencesKey("image_generation_model")
+        val TITLE_PROMPT = stringPreferencesKey("title_prompt")
+        val TRANSLATION_PROMPT = stringPreferencesKey("translation_prompt")
+        val TRANSLATE_THINKING_BUDGET = intPreferencesKey("translate_thinking_budget")
+        val SUGGESTION_PROMPT = stringPreferencesKey("suggestion_prompt")
+        val OCR_MODEL = stringPreferencesKey("ocr_model")
+        val OCR_PROMPT = stringPreferencesKey("ocr_prompt")
+        val COMPRESS_MODEL = stringPreferencesKey("compress_model")
+        val COMPRESS_PROMPT = stringPreferencesKey("compress_prompt")
+
+        // 上下文压缩 / 计量
+        val CONTEXT_WINDOW_TOKENS = intPreferencesKey("context_window_tokens")
+        val CONTEXT_COMPRESSION_ENABLED = booleanPreferencesKey("context_compression_enabled")
+        val COMPRESS_THRESHOLD_PERCENT = intPreferencesKey("compress_threshold_percent")
+        val COMPRESS_TARGET_PERCENT = intPreferencesKey("compress_target_percent")
+        val COMPRESS_KEEP_RECENT_MESSAGES = intPreferencesKey("compress_keep_recent_messages")
+        val COMPRESS_KEEP_RECENT_TOKENS = intPreferencesKey("compress_keep_recent_tokens")
+        val ACP_NUDGE_FREQUENCY = intPreferencesKey("acp_nudge_frequency")
+        val SHOW_CONTEXT_METER = booleanPreferencesKey("show_context_meter")
+        val EXPOSE_COMPRESSION_TOOLS = booleanPreferencesKey("expose_compression_tools")
+
+        // 提供商
+        val PROVIDERS = stringPreferencesKey("providers")
+
+        // 助手
+        val SELECT_ASSISTANT = stringPreferencesKey("select_assistant")
+        val ASSISTANTS = stringPreferencesKey("assistants")
+        val ASSISTANT_TAGS = stringPreferencesKey("assistant_tags")
+
+        // 搜索
+        val SEARCH_SERVICES = stringPreferencesKey("search_services")
+        val SEARCH_COMMON = stringPreferencesKey("search_common")
+        val SEARCH_SELECTED = intPreferencesKey("search_selected")
+
+        // MCP
+        val MCP_SERVERS = stringPreferencesKey("mcp_servers")
+
+        // WebDAV
+        val WEBDAV_CONFIG = stringPreferencesKey("webdav_config")
+
+        // S3
+        val S3_CONFIG = stringPreferencesKey("s3_config")
+
+        // TTS
+        val TTS_PROVIDERS = stringPreferencesKey("tts_providers")
+        val SELECTED_TTS_PROVIDER = stringPreferencesKey("selected_tts_provider")
+        val DEFAULT_TTS_PLAYBACK_SPEED = floatPreferencesKey("default_tts_playback_speed")
+
+        // ASR
+        val ASR_PROVIDERS = stringPreferencesKey("asr_providers")
+        val SELECTED_ASR_PROVIDER = stringPreferencesKey("selected_asr_provider")
+
+        // Web Server
+        val WEB_SERVER_ENABLED = booleanPreferencesKey("web_server_enabled")
+        val WEB_SERVER_PORT = intPreferencesKey("web_server_port")
+        val WEB_SERVER_JWT_ENABLED = booleanPreferencesKey("web_server_jwt_enabled")
+        val WEB_SERVER_ACCESS_PASSWORD = stringPreferencesKey("web_server_access_password")
+        val WEB_SERVER_LOCALHOST_ONLY = booleanPreferencesKey("web_server_localhost_only")
+
+        // 提示词注入
+        val MODE_INJECTIONS = stringPreferencesKey("mode_injections")
+        val LOREBOOKS = stringPreferencesKey("lorebooks")
+        val PROMPT_PRESETS = stringPreferencesKey("prompt_presets")   // 酒馆预设库（玩家导入，全局共享）
+        val GLOBAL_REGEXES = stringPreferencesKey("global_regexes")    // 全局正则库（跨助手/跨对话，执行顺序在预设层之前）
+        val WORLD_INFO_BUDGET = intPreferencesKey("world_info_budget")
+        val WORLD_INFO_BUDGET_CAP = intPreferencesKey("world_info_budget_cap")
+        val WORLD_INFO_MIN_ACTIVATIONS = intPreferencesKey("world_info_min_activations")
+        val WORLD_INFO_MIN_ACTIVATIONS_DEPTH_MAX = intPreferencesKey("world_info_min_activations_depth_max")
+        val WORLD_INFO_RECURSIVE = booleanPreferencesKey("world_info_recursive")
+        val WORLD_INFO_MAX_RECURSION_STEPS = intPreferencesKey("world_info_max_recursion_steps")
+        val WORLD_INFO_DEPTH = intPreferencesKey("world_info_depth")
+        val WORLD_INFO_CHARACTER_STRATEGY = intPreferencesKey("world_info_character_strategy")
+        val WORLD_INFO_OVERFLOW_ALERT = booleanPreferencesKey("world_info_overflow_alert")
+        val WORLD_INFO_USE_GROUP_SCORING = booleanPreferencesKey("world_info_use_group_scoring")
+        val QUICK_MESSAGES = stringPreferencesKey("quick_messages")
+        // 宏引擎变量（酒馆 Macro 2.0 变量持久化）
+        val MACRO_GLOBAL_VARIABLES = stringPreferencesKey("macro_global_variables")
+        val MACRO_CHAT_VARIABLES = stringPreferencesKey("macro_chat_variables")
+
+        // 备份提醒
+        val BACKUP_REMINDER_CONFIG = stringPreferencesKey("backup_reminder_config")
+
+        // GitHub
+        val GITHUB_TOKEN = stringPreferencesKey("github_token")
+
+        // 统计
+        val LAUNCH_COUNT = intPreferencesKey("launch_count")
+
+        // 赞助提醒
+        val SPONSOR_ALERT_DISMISSED_AT = intPreferencesKey("sponsor_alert_dismissed_at")
+
+        // Custom HTTP API
+
+        // 人设 & 导演备注（补全）
+        val PERSONAS = stringPreferencesKey("personas")
+        val ACTIVE_PERSONA_ID = stringPreferencesKey("active_persona_id")
+        val AUTHOR_NOTE = stringPreferencesKey("author_note")
+        val AUTHOR_NOTE_ENABLED = booleanPreferencesKey("author_note_enabled")
+        val AUTHOR_NOTE_POSITION = stringPreferencesKey("author_note_position")
+        val AUTHOR_NOTE_DEPTH = intPreferencesKey("author_note_depth")
+        val AUTHOR_NOTE_ROLE = stringPreferencesKey("author_note_role")
+        val AUTHOR_NOTE_INTERVAL = intPreferencesKey("author_note_interval")
+        val GROUP_CHATS = stringPreferencesKey("group_chats")
+    }
+
+    private val dataStore = context.settingsStore
+
+    val settingsFlowRaw = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }.map { preferences ->
+            Settings(
+                favoriteModels = preferences[FAVORITE_MODELS]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                chatModelId = preferences[SELECT_MODEL]?.let { Uuid.parse(it) }
+                    ?: DEFAULT_AUTO_MODEL_ID,
+                fastModelId = preferences[FAST_MODEL]?.let { Uuid.parse(it) }
+                    ?: DEFAULT_AUTO_MODEL_ID,
+                titleModelId = preferences[TITLE_MODEL]?.let { Uuid.parse(it) },
+                translateModeId = preferences[TRANSLATE_MODEL]?.let { Uuid.parse(it) }
+                    ?: DEFAULT_AUTO_MODEL_ID,
+                enableSuggestion = preferences[ENABLE_SUGGESTION] != false,
+                suggestionModelId = preferences[SUGGESTION_MODEL]?.let { Uuid.parse(it) },
+                imageGenerationModelId = preferences[IMAGE_GENERATION_MODEL]?.let { Uuid.parse(it) } ?: Uuid.random(),
+                titlePrompt = preferences[TITLE_PROMPT] ?: DEFAULT_TITLE_PROMPT,
+                translatePrompt = preferences[TRANSLATION_PROMPT] ?: DEFAULT_TRANSLATION_PROMPT,
+                translateThinkingBudget = preferences[TRANSLATE_THINKING_BUDGET] ?: 0,
+                suggestionPrompt = preferences[SUGGESTION_PROMPT] ?: DEFAULT_SUGGESTION_PROMPT,
+                ocrModelId = preferences[OCR_MODEL]?.let { Uuid.parse(it) } ?: Uuid.random(),
+                ocrPrompt = preferences[OCR_PROMPT] ?: DEFAULT_OCR_PROMPT,
+                compressModelId = preferences[COMPRESS_MODEL]?.let { Uuid.parse(it) } ?: DEFAULT_AUTO_MODEL_ID,
+                compressPrompt = preferences[COMPRESS_PROMPT] ?: DEFAULT_COMPRESS_PROMPT,
+                contextWindowTokens = preferences[CONTEXT_WINDOW_TOKENS] ?: 200_000,
+                contextCompressionEnabled = preferences[CONTEXT_COMPRESSION_ENABLED] != false,
+                compressThresholdPercent = preferences[COMPRESS_THRESHOLD_PERCENT] ?: 80,
+                compressTargetPercent = preferences[COMPRESS_TARGET_PERCENT] ?: 50,
+                compressKeepRecentMessages = preferences[COMPRESS_KEEP_RECENT_MESSAGES] ?: 20,
+                compressKeepRecentTokens = preferences[COMPRESS_KEEP_RECENT_TOKENS] ?: 20_000,
+                acpNudgeFrequency = preferences[ACP_NUDGE_FREQUENCY] ?: 5,
+                showContextMeter = preferences[SHOW_CONTEXT_METER] != false,
+                exposeCompressionTools = preferences[EXPOSE_COMPRESSION_TOOLS] != false,
+                assistantId = preferences[SELECT_ASSISTANT]?.let { Uuid.parse(it) }
+                    ?: DEFAULT_ASSISTANT_ID,
+                assistantTags = preferences[ASSISTANT_TAGS]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                providers = JsonInstant.decodeFromString(preferences[PROVIDERS] ?: "[]"),
+                assistants = JsonInstant.decodeFromString(preferences[ASSISTANTS] ?: "[]"),
+                dynamicColor = preferences[DYNAMIC_COLOR] != false,
+                themeId = preferences[THEME_ID] ?: PresetThemes[0].id,
+                customThemes = preferences[CUSTOM_THEMES]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                developerMode = preferences[DEVELOPER_MODE] == true,
+                displaySetting = JsonInstant.decodeFromString(preferences[DISPLAY_SETTING] ?: "{}"),
+                searchServices = preferences[SEARCH_SERVICES]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: listOf(SearchServiceOptions.DEFAULT),
+                searchCommonOptions = preferences[SEARCH_COMMON]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: SearchCommonOptions(),
+                searchServiceSelected = preferences[SEARCH_SELECTED] ?: 0,
+                mcpServers = preferences[MCP_SERVERS]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                webDavConfig = preferences[WEBDAV_CONFIG]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: WebDavConfig(),
+                s3Config = preferences[S3_CONFIG]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: S3Config(),
+                ttsProviders = preferences[TTS_PROVIDERS]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                selectedTTSProviderId = preferences[SELECTED_TTS_PROVIDER]?.let { Uuid.parse(it) }
+                    ?: DEFAULT_SYSTEM_TTS_ID,
+                defaultTTSPlaybackSpeed = preferences[DEFAULT_TTS_PLAYBACK_SPEED]?.coerceIn(0.5f, 2.0f) ?: 1.0f,
+                asrProviders = preferences[ASR_PROVIDERS]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                selectedASRProviderId = preferences[SELECTED_ASR_PROVIDER]?.let { Uuid.parse(it) },
+                modeInjections = preferences[MODE_INJECTIONS]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                lorebooks = preferences[LOREBOOKS]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                promptPresets = preferences[PROMPT_PRESETS]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                globalRegexes = preferences[GLOBAL_REGEXES]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                // 官方 world_info_budget：世界书预算 = 上下文 token 的百分比（0-100，官方默认 25）
+                worldInfoBudget = preferences[WORLD_INFO_BUDGET]?.coerceIn(0, 100) ?: 25,
+                worldInfoBudgetCap = preferences[WORLD_INFO_BUDGET_CAP] ?: 0,
+                worldInfoMinActivations = preferences[WORLD_INFO_MIN_ACTIVATIONS] ?: 0,
+                worldInfoMinActivationsDepthMax = preferences[WORLD_INFO_MIN_ACTIVATIONS_DEPTH_MAX] ?: 0,
+                worldInfoRecursive = preferences[WORLD_INFO_RECURSIVE] ?: false,
+                worldInfoMaxRecursionSteps = preferences[WORLD_INFO_MAX_RECURSION_STEPS] ?: 0,
+                worldInfoDepth = preferences[WORLD_INFO_DEPTH] ?: 2,
+                worldInfoCharacterStrategy = preferences[WORLD_INFO_CHARACTER_STRATEGY] ?: 1,
+                worldInfoOverflowAlert = preferences[WORLD_INFO_OVERFLOW_ALERT] ?: false,
+                worldInfoUseGroupScoring = preferences[WORLD_INFO_USE_GROUP_SCORING] ?: false,
+                quickMessages = preferences[QUICK_MESSAGES]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyList(),
+                webServerEnabled = preferences[WEB_SERVER_ENABLED] == true,
+                webServerPort = preferences[WEB_SERVER_PORT] ?: 8080,
+                webServerJwtEnabled = preferences[WEB_SERVER_JWT_ENABLED] == true,
+                webServerAccessPassword = preferences[WEB_SERVER_ACCESS_PASSWORD] ?: "",
+                webServerLocalhostOnly = preferences[WEB_SERVER_LOCALHOST_ONLY] == true,
+                backupReminderConfig = preferences[BACKUP_REMINDER_CONFIG]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: BackupReminderConfig(),
+                githubToken = preferences[GITHUB_TOKEN] ?: "",
+                launchCount = preferences[LAUNCH_COUNT] ?: 0,
+                sponsorAlertDismissedAt = preferences[SPONSOR_ALERT_DISMISSED_AT] ?: 0,
+                personas = preferences[PERSONAS]?.let { JsonInstant.decodeFromString(it) } ?: DEFAULT_PERSONAS,
+                activePersonaId = preferences[ACTIVE_PERSONA_ID]?.let { Uuid.parse(it) },
+                authorNote = preferences[AUTHOR_NOTE] ?: "",
+                authorNoteEnabled = preferences[AUTHOR_NOTE_ENABLED] ?: false,
+                authorNotePosition = parseAuthorNotePosition(preferences[AUTHOR_NOTE_POSITION]),
+                authorNoteDepth = preferences[AUTHOR_NOTE_DEPTH] ?: 4,
+                authorNoteRole = preferences[AUTHOR_NOTE_ROLE]?.let { MessageRole.valueOf(it) } ?: MessageRole.SYSTEM,
+                authorNoteInterval = preferences[AUTHOR_NOTE_INTERVAL] ?: 1,
+                groupChats = preferences[GROUP_CHATS]?.let { JsonInstant.decodeFromString(it) } ?: emptyList(),
+                macroGlobalVariables = preferences[MACRO_GLOBAL_VARIABLES]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyMap(),
+                macroChatVariables = preferences[MACRO_CHAT_VARIABLES]?.let {
+                    JsonInstant.decodeFromString(it)
+                } ?: emptyMap(),
+            )
+        }
+        .map {
+            var providers = it.providers.ifEmpty { DEFAULT_PROVIDERS }.toMutableList()
+            DEFAULT_PROVIDERS.forEach { defaultProvider ->
+                if (providers.none { it.id == defaultProvider.id }) {
+                    providers.add(defaultProvider.copyProvider())
+                }
+            }
+            providers = providers.map { provider ->
+                val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
+                if (defaultProvider != null) {
+                    provider.copyProvider(
+                        builtIn = defaultProvider.builtIn,
+                        description = defaultProvider.description,
+                        shortDescription = defaultProvider.shortDescription,
+                    )
+                } else provider
+            }.toMutableList()
+            val assistants = it.assistants.ifEmpty { DEFAULT_ASSISTANTS }.toMutableList()
+            DEFAULT_ASSISTANTS.forEach { defaultAssistant ->
+                if (assistants.none { it.id == defaultAssistant.id }) {
+                    assistants.add(defaultAssistant.copy())
+                }
+            }
+            val ttsProviders = it.ttsProviders.ifEmpty { DEFAULT_TTS_PROVIDERS }.toMutableList()
+            DEFAULT_TTS_PROVIDERS.forEach { defaultTTSProvider ->
+                if (ttsProviders.none { provider -> provider.id == defaultTTSProvider.id }) {
+                    ttsProviders.add(defaultTTSProvider.copyProvider())
+                }
+            }
+            it.copy(
+                providers = providers,
+                assistants = assistants,
+                ttsProviders = ttsProviders,
+            )
+        }
+        .map { settings ->
+            // 去重并清理无效引用
+            val validMcpServerIds = settings.mcpServers.map { it.id }.toSet()
+            val validModeInjectionIds = settings.modeInjections.map { it.id }.toSet()
+            val validLorebookIds = settings.lorebooks.map { it.id }.toSet()
+            val validQuickMessageIds = settings.quickMessages.map { it.id }.toSet()
+            val asrProviders = settings.asrProviders.distinctBy { it.id }
+            settings.copy(
+                providers = settings.providers.distinctBy { it.id }.map { provider ->
+                    when (provider) {
+                        is ProviderSetting.OpenAI -> provider.copy(
+                            models = provider.models.distinctBy { model -> model.id }
+                        )
+
+                        is ProviderSetting.Google -> provider.copy(
+                            models = provider.models.distinctBy { model -> model.id }
+                        )
+
+                        is ProviderSetting.Claude -> provider.copy(
+                            models = provider.models.distinctBy { model -> model.id }
+                        )
+                    }
+                },
+                assistants = settings.assistants.distinctBy { it.id }.map { assistant ->
+                    assistant.copy(
+                        // 过滤掉不存在的 MCP 服务器 ID
+                        mcpServers = assistant.mcpServers.filter { serverId ->
+                            serverId in validMcpServerIds
+                        }.toSet(),
+                        // 过滤掉不存在的模式注入 ID
+                        modeInjectionIds = assistant.modeInjectionIds.filter { id ->
+                            id in validModeInjectionIds
+                        }.toSet(),
+                        // 过滤掉不存在的 Lorebook ID
+                        lorebookIds = assistant.lorebookIds.filter { id ->
+                            id in validLorebookIds
+                        }.toSet(),
+                        // 过滤掉不存在的快捷消息 ID
+                        quickMessageIds = assistant.quickMessageIds.filter { id ->
+                            id in validQuickMessageIds
+                        }.toSet()
+                    )
+                },
+                ttsProviders = settings.ttsProviders.distinctBy { it.id },
+                asrProviders = asrProviders,
+                selectedASRProviderId = settings.selectedASRProviderId
+                    ?.takeIf { id -> asrProviders.any { provider -> provider.id == id } }
+                    ?: asrProviders.firstOrNull()?.id,
+                favoriteModels = settings.favoriteModels.filter { uuid ->
+                    settings.providers.flatMap { it.models }.any { it.id == uuid }
+                },
+                modeInjections = settings.modeInjections.distinctBy { it.id },
+                lorebooks = settings.lorebooks.distinctBy { it.id },
+                quickMessages = settings.quickMessages.distinctBy { it.id },
+            )
+        }
+        .onEach {
+            get<PebbleEngine>().templateCache.invalidateAll()
+        }
+
+    val settingsFlow = settingsFlowRaw
+        .distinctUntilChanged()
+        .toMutableStateFlow(scope, Settings.dummy())
+
+    suspend fun update(settings: Settings) {
+        if(settings.init) {
+            Log.w(TAG, "Cannot update dummy settings")
+            return
+        }
+        settingsFlow.value = settings
+        dataStore.edit { preferences ->
+            preferences[DYNAMIC_COLOR] = settings.dynamicColor
+            preferences[THEME_ID] = settings.themeId
+            preferences[CUSTOM_THEMES] = JsonInstant.encodeToString(settings.customThemes)
+            preferences[DEVELOPER_MODE] = settings.developerMode
+            preferences[DISPLAY_SETTING] = JsonInstant.encodeToString(settings.displaySetting)
+
+            preferences[FAVORITE_MODELS] = JsonInstant.encodeToString(settings.favoriteModels)
+            preferences[SELECT_MODEL] = settings.chatModelId.toString()
+            preferences[FAST_MODEL] = settings.fastModelId.toString()
+            settings.titleModelId?.let {
+                preferences[TITLE_MODEL] = it.toString()
+            } ?: preferences.remove(TITLE_MODEL)
+            preferences[TRANSLATE_MODEL] = settings.translateModeId.toString()
+            preferences[ENABLE_SUGGESTION] = settings.enableSuggestion
+            settings.suggestionModelId?.let {
+                preferences[SUGGESTION_MODEL] = it.toString()
+            } ?: preferences.remove(SUGGESTION_MODEL)
+            preferences[IMAGE_GENERATION_MODEL] = settings.imageGenerationModelId.toString()
+            preferences[TITLE_PROMPT] = settings.titlePrompt
+            preferences[TRANSLATION_PROMPT] = settings.translatePrompt
+            preferences[TRANSLATE_THINKING_BUDGET] = settings.translateThinkingBudget
+            preferences[SUGGESTION_PROMPT] = settings.suggestionPrompt
+            preferences[OCR_MODEL] = settings.ocrModelId.toString()
+            preferences[OCR_PROMPT] = settings.ocrPrompt
+            preferences[COMPRESS_MODEL] = settings.compressModelId.toString()
+            preferences[COMPRESS_PROMPT] = settings.compressPrompt
+            preferences[CONTEXT_WINDOW_TOKENS] = settings.contextWindowTokens
+            preferences[CONTEXT_COMPRESSION_ENABLED] = settings.contextCompressionEnabled
+            preferences[COMPRESS_THRESHOLD_PERCENT] = settings.compressThresholdPercent
+            preferences[COMPRESS_TARGET_PERCENT] = settings.compressTargetPercent
+            preferences[COMPRESS_KEEP_RECENT_MESSAGES] = settings.compressKeepRecentMessages
+            preferences[COMPRESS_KEEP_RECENT_TOKENS] = settings.compressKeepRecentTokens
+            preferences[ACP_NUDGE_FREQUENCY] = settings.acpNudgeFrequency
+            preferences[SHOW_CONTEXT_METER] = settings.showContextMeter
+            preferences[EXPOSE_COMPRESSION_TOOLS] = settings.exposeCompressionTools
+
+            preferences[PROVIDERS] = JsonInstant.encodeToString(settings.providers)
+
+            preferences[ASSISTANTS] = JsonInstant.encodeToString(settings.assistants)
+            preferences[SELECT_ASSISTANT] = settings.assistantId.toString()
+            preferences[ASSISTANT_TAGS] = JsonInstant.encodeToString(settings.assistantTags)
+
+            preferences[SEARCH_SERVICES] = JsonInstant.encodeToString(settings.searchServices)
+            preferences[SEARCH_COMMON] = JsonInstant.encodeToString(settings.searchCommonOptions)
+            preferences[SEARCH_SELECTED] = settings.searchServiceSelected.coerceIn(0, settings.searchServices.size - 1)
+
+            preferences[MCP_SERVERS] = JsonInstant.encodeToString(settings.mcpServers)
+            preferences[WEBDAV_CONFIG] = JsonInstant.encodeToString(settings.webDavConfig)
+            preferences[S3_CONFIG] = JsonInstant.encodeToString(settings.s3Config)
+            preferences[TTS_PROVIDERS] = JsonInstant.encodeToString(settings.ttsProviders)
+            settings.selectedTTSProviderId?.let {
+                preferences[SELECTED_TTS_PROVIDER] = it.toString()
+            } ?: preferences.remove(SELECTED_TTS_PROVIDER)
+            preferences[DEFAULT_TTS_PLAYBACK_SPEED] = settings.defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f)
+            preferences[ASR_PROVIDERS] = JsonInstant.encodeToString(settings.asrProviders)
+            settings.selectedASRProviderId?.let {
+                preferences[SELECTED_ASR_PROVIDER] = it.toString()
+            } ?: preferences.remove(SELECTED_ASR_PROVIDER)
+            preferences[MODE_INJECTIONS] = JsonInstant.encodeToString(settings.modeInjections)
+            preferences[LOREBOOKS] = JsonInstant.encodeToString(settings.lorebooks)
+            preferences[PROMPT_PRESETS] = JsonInstant.encodeToString(settings.promptPresets)
+            preferences[GLOBAL_REGEXES] = JsonInstant.encodeToString(settings.globalRegexes)
+            preferences[WORLD_INFO_BUDGET] = settings.worldInfoBudget
+            preferences[WORLD_INFO_BUDGET_CAP] = settings.worldInfoBudgetCap
+            preferences[WORLD_INFO_MIN_ACTIVATIONS] = settings.worldInfoMinActivations
+            preferences[WORLD_INFO_MIN_ACTIVATIONS_DEPTH_MAX] = settings.worldInfoMinActivationsDepthMax
+            preferences[WORLD_INFO_RECURSIVE] = settings.worldInfoRecursive
+            preferences[WORLD_INFO_MAX_RECURSION_STEPS] = settings.worldInfoMaxRecursionSteps
+            preferences[WORLD_INFO_DEPTH] = settings.worldInfoDepth
+            preferences[WORLD_INFO_CHARACTER_STRATEGY] = settings.worldInfoCharacterStrategy
+            preferences[WORLD_INFO_OVERFLOW_ALERT] = settings.worldInfoOverflowAlert
+            preferences[WORLD_INFO_USE_GROUP_SCORING] = settings.worldInfoUseGroupScoring
+            preferences[QUICK_MESSAGES] = JsonInstant.encodeToString(settings.quickMessages)
+            preferences[WEB_SERVER_ENABLED] = settings.webServerEnabled
+            preferences[WEB_SERVER_PORT] = settings.webServerPort
+            preferences[WEB_SERVER_JWT_ENABLED] = settings.webServerJwtEnabled
+            preferences[WEB_SERVER_ACCESS_PASSWORD] = settings.webServerAccessPassword
+            preferences[WEB_SERVER_LOCALHOST_ONLY] = settings.webServerLocalhostOnly
+            preferences[GITHUB_TOKEN] = settings.githubToken
+            preferences[BACKUP_REMINDER_CONFIG] = JsonInstant.encodeToString(settings.backupReminderConfig)
+            preferences[LAUNCH_COUNT] = settings.launchCount
+            preferences[SPONSOR_ALERT_DISMISSED_AT] = settings.sponsorAlertDismissedAt
+            preferences[PERSONAS] = JsonInstant.encodeToString(settings.personas)
+            settings.activePersonaId?.let { preferences[ACTIVE_PERSONA_ID] = it.toString() }
+                ?: preferences.remove(ACTIVE_PERSONA_ID)
+            preferences[AUTHOR_NOTE] = settings.authorNote
+            preferences[AUTHOR_NOTE_ENABLED] = settings.authorNoteEnabled
+            preferences[AUTHOR_NOTE_POSITION] = settings.authorNotePosition.name
+            preferences[AUTHOR_NOTE_DEPTH] = settings.authorNoteDepth
+            preferences[AUTHOR_NOTE_ROLE] = settings.authorNoteRole.name
+            preferences[AUTHOR_NOTE_INTERVAL] = settings.authorNoteInterval
+            preferences[GROUP_CHATS] = JsonInstant.encodeToString(settings.groupChats)
+            preferences[MACRO_GLOBAL_VARIABLES] = JsonInstant.encodeToString(settings.macroGlobalVariables)
+            preferences[MACRO_CHAT_VARIABLES] = JsonInstant.encodeToString(settings.macroChatVariables)
+        }
+    }
+
+    suspend fun update(fn: (Settings) -> Settings) {
+        update(fn(settingsFlow.value))
+    }
+
+    suspend fun updateAssistant(assistantId: Uuid) {
+        dataStore.edit { preferences ->
+            preferences[SELECT_ASSISTANT] = assistantId.toString()
+        }
+    }
+
+    suspend fun updateAssistantModel(assistantId: Uuid, modelId: Uuid) {
+        update { settings ->
+            settings.copy(
+                assistants = settings.assistants.map { assistant ->
+                    if (assistant.id == assistantId) {
+                        assistant.copy(chatModelId = modelId)
+                    } else {
+                        assistant
+                    }
+                }
+            )
+        }
+    }
+
+    suspend fun updateAssistantReasoningLevel(assistantId: Uuid, reasoningLevel: ReasoningLevel) {
+        update { settings ->
+            settings.copy(
+                assistants = settings.assistants.map { assistant ->
+                    if (assistant.id == assistantId) {
+                        assistant.copy(reasoningLevel = reasoningLevel)
+                    } else {
+                        assistant
+                    }
+                }
+            )
+        }
+    }
+
+    suspend fun updateAssistantWebSearch(assistantId: Uuid, enabled: Boolean) {
+        update { settings ->
+            settings.copy(
+                assistants = settings.assistants.map { assistant ->
+                    if (assistant.id == assistantId) {
+                        assistant.copy(enableWebSearch = enabled)
+                    } else {
+                        assistant
+                    }
+                }
+            )
+        }
+    }
+
+    suspend fun updateAssistantMcpServers(assistantId: Uuid, mcpServers: Set<Uuid>) {
+        update { settings ->
+            settings.copy(
+                assistants = settings.assistants.map { assistant ->
+                    if (assistant.id == assistantId) {
+                        assistant.copy(mcpServers = mcpServers)
+                    } else {
+                        assistant
+                    }
+                }
+            )
+        }
+    }
+
+    suspend fun updateAssistantInjections(
+        assistantId: Uuid,
+        modeInjectionIds: Set<Uuid>,
+        lorebookIds: Set<Uuid>,
+        quickMessageIds: Set<Uuid> = emptySet(),
+    ) {
+        update { settings ->
+            settings.copy(
+                assistants = settings.assistants.map { assistant ->
+                    if (assistant.id == assistantId) {
+                        assistant.copy(
+                            modeInjectionIds = modeInjectionIds,
+                            lorebookIds = lorebookIds,
+                            quickMessageIds = quickMessageIds,
+                        )
+                    } else {
+                        assistant
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Serializable
+data class Settings(
+    @Transient
+    val init: Boolean = false,
+    val dynamicColor: Boolean = true,
+    val enableWebSearch: Boolean = true, // 全局网络搜索开关
+    val themeId: String = PresetThemes[0].id,
+    val customThemes: List<CustomTheme> = emptyList(),
+    val developerMode: Boolean = false,
+    val displaySetting: DisplaySetting = DisplaySetting(),
+    val favoriteModels: List<Uuid> = emptyList(),
+    val chatModelId: Uuid = Uuid.random(),
+    val fastModelId: Uuid = Uuid.random(),
+    val titleModelId: Uuid? = null,
+    val imageGenerationModelId: Uuid = Uuid.random(),
+    val titlePrompt: String = DEFAULT_TITLE_PROMPT,
+    val translateModeId: Uuid = Uuid.random(),
+    val translatePrompt: String = DEFAULT_TRANSLATION_PROMPT,
+    val translateThinkingBudget: Int = 0,
+    val enableSuggestion: Boolean = true,
+    val suggestionModelId: Uuid? = null,
+    val suggestionPrompt: String = DEFAULT_SUGGESTION_PROMPT,
+    val ocrModelId: Uuid = Uuid.random(),
+    val ocrPrompt: String = DEFAULT_OCR_PROMPT,
+    val compressModelId: Uuid = Uuid.random(),
+    val compressPrompt: String = DEFAULT_COMPRESS_PROMPT,
+    // 上下文压缩：全局窗口默认 200K，阈值 80%，目标压到 50%
+    val contextWindowTokens: Int = 200_000,
+    val contextCompressionEnabled: Boolean = true,
+    val compressThresholdPercent: Int = 80,
+    val compressTargetPercent: Int = 50,
+    val compressKeepRecentMessages: Int = 20,
+    val compressKeepRecentTokens: Int = 20_000,
+    /** nudge 最短间隔（轮）；0=不限制。 */
+    val acpNudgeFrequency: Int = 5,
+    val showContextMeter: Boolean = true,
+    val exposeCompressionTools: Boolean = true,
+    // 选中文字 → 「解释」的提示词（设置 → 模型 → 提示词 里可改）
+    val selectionExplainPrompt: String = DEFAULT_SELECTION_EXPLAIN_PROMPT,
+    val assistantId: Uuid = DEFAULT_ASSISTANT_ID,
+    val providers: List<ProviderSetting> = DEFAULT_PROVIDERS,
+    val assistants: List<Assistant> = DEFAULT_ASSISTANTS,
+    val assistantTags: List<Tag> = emptyList(),
+    val searchServices: List<SearchServiceOptions> = listOf(SearchServiceOptions.DEFAULT),
+    val searchCommonOptions: SearchCommonOptions = SearchCommonOptions(),
+    val searchServiceSelected: Int = 0,
+    val mcpServers: List<McpServerConfig> = emptyList(),
+    val webDavConfig: WebDavConfig = WebDavConfig(),
+    val s3Config: S3Config = S3Config(),
+    val ttsProviders: List<TTSProviderSetting> = DEFAULT_TTS_PROVIDERS,
+    val selectedTTSProviderId: Uuid = DEFAULT_SYSTEM_TTS_ID,
+    val defaultTTSPlaybackSpeed: Float = 1.0f,
+    val asrProviders: List<ASRProviderSetting> = emptyList(),
+    val selectedASRProviderId: Uuid? = null,
+    val modeInjections: List<PromptInjection.ModeInjection> = DEFAULT_MODE_INJECTIONS,
+    val lorebooks: List<Lorebook> = emptyList(),
+    val worldInfoBudget: Int = 25,                  // 官方 world_info_budget：世界书预算 = 上下文 token 的百分比（官方默认 25%）
+    val worldInfoBudgetCap: Int = 0,                // 官方 world_info_budget_cap：预算绝对 token 上限（0=不限制，官方默认 0）
+    val worldInfoMinActivations: Int = 0,           // 世界书最少激活数（0=关闭，酒馆 min_activations）
+    val worldInfoMinActivationsDepthMax: Int = 0,   // 官方 world_info_min_activations_depth_max：min_activations 最大扫描深度（0=不限制）
+    val worldInfoRecursive: Boolean = false,        // 递归扫描（酒馆 world_info_recursive）
+    val worldInfoMaxRecursionSteps: Int = 0,            // 官方 world_info_max_recursion_steps：总扫描轮数上限（0=不限制，官方默认0）
+    val worldInfoDepth: Int = 2,                    // 官方 world_info_depth：条目未设置扫描深度时的默认值（官方默认2）
+    val worldInfoCharacterStrategy: Int = 1,        // 官方 world_info_character_strategy：0=均匀 1=角色卡优先 2=全局优先
+    val worldInfoOverflowAlert: Boolean = false,    // 官方 world_info_overflow_alert：预算溢出时提示
+    val worldInfoUseGroupScoring: Boolean = false,  // 官方 world_info_use_group_scoring：组评分全局默认        // 递归最大层数（0=不限制，酒馆 max_recursion_steps）
+    val quickMessages: List<QuickMessage> = emptyList(),
+    val personas: List<Persona> = DEFAULT_PERSONAS,
+    val activePersonaId: Uuid? = null,             // 当前激活的 Persona
+    val authorNote: String = "",                    // Author's Note 内容
+    val authorNoteEnabled: Boolean = false,         // Author's Note 总开关
+    val authorNotePosition: AuthorNotePosition = AuthorNotePosition.IN_CHAT,
+    val authorNoteDepth: Int = 4,                   // Author's Note 插入深度
+    val authorNoteRole: MessageRole = MessageRole.SYSTEM, // 注入角色（官方默认 SYSTEM）
+    val authorNoteInterval: Int = 1,                // 官方语义：1=每次注入，0=关闭，N=每N条用户消息注入一次
+    val groupChats: List<GroupChat> = emptyList(),   // 群聊列表
+    // 酒馆预设库（全局共享，助手通过 presetId 引用）；空时回退到内置默认预设
+    val promptPresets: List<me.rerere.rikkahub.data.model.PromptPreset> = emptyList(),
+    // 全局正则库：跨助手/跨对话生效，执行顺序在预设正则之前（对齐酒馆的全局 Regex 扩展）
+    val globalRegexes: List<me.rerere.rikkahub.data.model.AssistantRegex> = emptyList(),
+    val macroGlobalVariables: Map<String, String> = emptyMap(),        // 宏引擎全局变量（跨对话持久）
+    val macroChatVariables: Map<String, Map<String, String>> = emptyMap(), // 宏引擎会话变量（conversationId → 变量）
+    val webServerEnabled: Boolean = false,
+    val webServerPort: Int = 8080,
+    val webServerJwtEnabled: Boolean = false,
+    val webServerAccessPassword: String = "",
+    val webServerLocalhostOnly: Boolean = false,
+    val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
+    val githubToken: String = "",
+    val launchCount: Int = 0,
+    val sponsorAlertDismissedAt: Int = 0,
+) {
+    companion object {
+        // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储
+        fun dummy() = Settings(init = true)
+    }
+}
+
+@Serializable
+enum class ChatFontFamily {
+    @SerialName("default")
+    DEFAULT,
+    @SerialName("serif")
+    SERIF,
+    @SerialName("monospace")
+    MONOSPACE,
+
+    @SerialName("custom")
+    CUSTOM,
+}
+
+@Serializable
+data class DisplaySetting(
+    val userAvatar: Avatar = Avatar.Dummy,
+    val userNickname: String = "",
+    val useAppIconStyleLoadingIndicator: Boolean = true,
+    val showUserAvatar: Boolean = true,
+    val showAssistantBubble: Boolean = false,
+    val bubbleOpacity: Float = 1.0f,
+    val showModelIcon: Boolean = true,
+    val showModelName: Boolean = true,
+    val showDateTimeInMessage: Boolean = false,
+    val showTokenUsage: Boolean = true,
+    val showThinkingContent: Boolean = true,
+    val autoCloseThinking: Boolean = true,
+    val updateCheckDisabledUntilEpochMillis: Long = 0L,
+    val showMessageJumper: Boolean = true,
+    val messageJumperOnLeft: Boolean = false,
+    val foldHistoryEnabled: Boolean = true,
+    val foldHistoryRecentCount: Int = 15,
+    val fontSizeRatio: Float = 1.0f,
+    val enableMessageGenerationHapticEffect: Boolean = false,
+    val skipCropImage: Boolean = true,
+    val enableNotificationOnMessageGeneration: Boolean = true,
+    val enableLiveUpdateNotification: Boolean = false,
+    /** 后台悬浮窗：切出去后显示会继续生成/可快速回复的会话 */
+    val enableFloatingChatWindow: Boolean = true,
+    val codeBlockAutoWrap: Boolean = false,
+    val codeBlockAutoCollapse: Boolean = false,
+    val showLineNumbers: Boolean = false,
+    val ttsOnlyReadQuoted: Boolean = false,
+    val ttsOnlyReadOutsideBrackets: Boolean = false,
+    val autoPlayTTSAfterGeneration: Boolean = false,
+    val pasteLongTextAsFile: Boolean = false,
+    val pasteLongTextThreshold: Int = 1000,
+    val sendOnEnter: Boolean = false,
+    val enableAutoScroll: Boolean = true,
+    val enableLatexRendering: Boolean = true,
+    val enableBlurEffect: Boolean = false,
+    val chatFontFamily: ChatFontFamily = ChatFontFamily.DEFAULT,
+    val chatCustomFontPath: String = "",
+    val chatCustomFontName: String = "",
+    val enableVolumeKeyScroll: Boolean = false,
+    val volumeKeyScrollRatio: Float = 1.0f,
+    val enableTextColor: Boolean = true,
+    val quoteColor: String = "",  // empty = theme-follow, otherwise hex like "#E18A24"
+    val italicsColor: String = "",  // empty = default (#919191), otherwise hex
+)
+
+@Serializable
+data class WebDavConfig(
+    val url: String = "",
+    val username: String = "",
+    val password: String = "",
+    val path: String = "rikkahub_backups",
+    val items: List<BackupItem> = listOf(
+        BackupItem.DATABASE,
+        BackupItem.FILES
+    ),
+) {
+    @Serializable
+    enum class BackupItem {
+        DATABASE,
+        FILES,
+    }
+}
+
+@Serializable
+data class BackupReminderConfig(
+    val enabled: Boolean = false,
+    val intervalDays: Int = 7,
+    val lastBackupTime: Long = 0L,
+)
+
+fun Settings.isNotConfigured() = providers.all { it.models.isEmpty() }
+
+fun Settings.findModelById(uuid: Uuid?, fallback: Uuid? = null): Model? {
+    if (uuid == null && fallback == null) return null
+    return uuid?.let { this.providers.findModelById(it) }
+        ?: fallback?.let { this.providers.findModelById(it) }
+}
+
+fun List<ProviderSetting>.findModelById(uuid: Uuid): Model? {
+    this.forEach { setting ->
+        setting.models.forEach { model ->
+            if (model.id == uuid) {
+                return model
+            }
+        }
+    }
+    return null
+}
+
+fun Settings.getCurrentChatModel(): Model? {
+    return findModelById(this.getCurrentAssistant().chatModelId ?: this.chatModelId)
+}
+
+fun Settings.getCurrentAssistant(): Assistant {
+    return this.assistants.find { it.id == assistantId } ?: this.assistants.first()
+}
+
+fun Settings.getAssistantById(id: Uuid): Assistant? {
+    return this.assistants.find { it.id == id }
+}
+
+fun Settings.getQuickMessagesOfAssistant(assistant: Assistant) =
+    quickMessages.filter { it.id in assistant.quickMessageIds }
+
+fun Settings.getSelectedTTSProvider(): TTSProviderSetting? {
+    return selectedTTSProviderId?.let { id ->
+        ttsProviders.find { it.id == id }
+    } ?: ttsProviders.firstOrNull()
+}
+
+fun Settings.getSelectedASRProvider(): ASRProviderSetting? {
+    return selectedASRProviderId?.let { id ->
+        asrProviders.find { it.id == id }
+    } ?: asrProviders.firstOrNull()
+}
+
+fun Model.findProvider(providers: List<ProviderSetting>, checkOverwrite: Boolean = true): ProviderSetting? {
+    val provider = findModelProviderFromList(providers) ?: return null
+    val providerOverwrite = this.providerOverwrite
+    if (checkOverwrite && providerOverwrite != null) {
+        return providerOverwrite.copyProvider(models = emptyList())
+    }
+    return provider
+}
+
+private fun Model.findModelProviderFromList(providers: List<ProviderSetting>): ProviderSetting? {
+    providers.forEach { setting ->
+        setting.models.forEach { model ->
+            if (model.id == this.id) {
+                return setting
+            }
+        }
+    }
+    return null
+}
+
+internal val DEFAULT_ASSISTANT_ID = Uuid.parse("0950e2dc-9bd5-4801-afa3-aa887aa36b4e")
+internal val DEFAULT_ASSISTANTS = listOf(
+    Assistant(
+        id = DEFAULT_ASSISTANT_ID,
+        name = "",
+        systemPrompt = ""
+    ),
+    Assistant(
+        id = Uuid.parse("3d47790c-c415-4b90-9388-751128adb0a0"),
+        name = "",
+        systemPrompt = """
+            You are a helpful assistant, called {{char}}, based on model {{model_name}}.
+
+            ## Info
+            - Date: {{cur_date}}
+            - Locale: {{locale}}
+            - Timezone: {{timezone}}
+            - Device Info: {{device_info}}
+            - System Version: {{system_version}}
+            - User Nickname: {{user}}
+
+            ## Hint
+            - If the user does not specify a language, reply in the user's primary language.
+            - Remember to use Markdown syntax for formatting, and use latex for mathematical expressions.
+        """.trimIndent()
+    ),
+)
+
+val DEFAULT_SYSTEM_TTS_ID = Uuid.parse("026a01a2-c3a0-4fd5-8075-80e03bdef200")
+private val DEFAULT_TTS_PROVIDERS = listOf(
+    TTSProviderSetting.SystemTTS(
+        id = DEFAULT_SYSTEM_TTS_ID,
+        name = "",
+    ),
+    TTSProviderSetting.OpenAI(
+        id = Uuid.parse("e36b22ef-ca82-40ab-9e70-60cad861911c"),
+        name = "AiHubMix",
+        baseUrl = "https://aihubmix.com/v1",
+        model = "gpt-4o-mini-tts",
+        voice = "alloy",
+    )
+)
+
+internal val DEFAULT_ASSISTANTS_IDS = DEFAULT_ASSISTANTS.map { it.id }
+
+val DEFAULT_MODE_INJECTIONS = listOf(
+    PromptInjection.ModeInjection(
+        id = Uuid.parse("b87eaf16-f5cd-4ac1-9e4f-b11ae3a61d74"),
+        content = LEARNING_MODE_PROMPT,
+        position = InjectionPosition.AFTER_SYSTEM_PROMPT,
+        name = "Learning Mode"
+    )
+)
+
+val DEFAULT_PERSONAS = listOf(
+    Persona(
+        id = Uuid.parse("c0010000-0000-0000-0000-000000000001"),
+        name = "Default",
+        description = "",
+        enabled = false,
+    )
+)

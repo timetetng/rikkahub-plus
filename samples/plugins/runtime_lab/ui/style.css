@@ -1,0 +1,21 @@
+:root { font-size: 14px; }
+html, body { background: transparent; }
+body { padding: 16px; }
+h1 { font-size: 20px; margin: 0 0 4px; font-weight: 650; }
+.sub { color: var(--rikka-on-surface-variant); font-size: 12px; margin-bottom: 14px; }
+.card { background: var(--rikka-surface-container); border: 1px solid var(--rikka-outline); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+.label { color: var(--rikka-on-surface-variant); font-size: 12px; }
+.value { font-size: 13px; word-break: break-all; text-align: right; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+button { appearance: none; border: 0; border-radius: 10px; padding: 9px 14px; background: var(--rikka-primary); color: var(--rikka-surface); font: inherit; }
+button.secondary { background: var(--rikka-primary-container); color: var(--rikka-on-primary-container); }
+button:active { opacity: .8; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 999px; background: var(--rikka-primary-container); color: var(--rikka-on-primary-container); font-size: 11px; }
+.stat { display: flex; gap: 10px; align-items: baseline; margin: 4px 0 8px; }
+.big { font-size: 22px; font-weight: 650; }
+.card-page { padding: 12px 14px; overflow: hidden; }
+.card-page .row { margin: 4px 0; }
+.card-page .value { max-width: 72%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.err { color: var(--rikka-error); font-size: 12px; margin-top: 6px; }

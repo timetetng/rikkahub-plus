@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Runtime Lab</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1 id="title">Runtime Lab</h1>
+  <div class="sub" id="subtitle">loading...</div>
+  <div class="card">
+    <div class="row"><span class="label">plugin</span><span class="value mono" id="plugin"></span></div>
+    <div class="row"><span class="label">page</span><span class="value mono" id="page"></span></div>
+    <div class="row"><span class="label">greeting (settings)</span><span class="value" id="greeting"></span></div>
+    <div class="row"><span class="label">testModel (model setting)</span><span class="value mono" id="testModel"></span></div>
+    <div class="row"><span class="label">lastFile (storage)</span><span class="value" id="lastFile"></span></div>
+  </div>
+  <div class="card">
+    <div class="label">async bridge (UI v2)</div>
+    <div class="actions">
+      <button id="uiFetch">异步 fetch</button>
+      <button id="uiSave" class="secondary">异步写文件</button>
+      <button id="uiList" class="secondary">列文件并读</button>
+    </div>
+    <div class="value mono" id="asyncResult" style="text-align:left;margin-top:8px">—</div>
+  </div>
+  <div class="card">
+    <div class="label">note (storage)</div>
+    <div class="value mono" id="note" style="text-align:left;margin-top:4px"></div>
+    <div class="actions">
+      <button id="save">记录时间</button>
+      <button id="refresh" class="secondary">刷新</button>
+      <button id="notify" class="secondary">发通知</button>
+    </div>
+    <div class="err" id="error"></div>
+  </div>
+  <script src="page.js"></script>
+</body>
+</html>
