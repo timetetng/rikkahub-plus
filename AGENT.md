@@ -28,6 +28,7 @@ Rikka+（RikkaHub Plus）是原生 Android LLM 聊天与 Agent 客户端，包�
 | 插件系统 | `app/src/main/java/me/rerere/rikkahub/plugin/`、`plugin-api/src/main/kotlin/me/rerere/rikkahub/plugin/api/PluginApi.kt`、`app/src/main/assets/skills/rikkahub-plugin/` |
 | 执行环境工具 | `data/ai/tools/EnvTools.kt` |
 | UI 页面与组件 | `ui/pages/`、`ui/components/`、`ui/components/message/FileCard.kt` |
+| 更新检查 | `utils/UpdateChecker.kt`（读 GitHub Releases latest）、`ui/components/ui/UpdateCard.kt`、`ui/pages/chat/ChatVM.kt` 的 `updateState` |
 
 生成流程概览：`ChatService` 调用 `GenerationHandler.generateText(maxSteps = assistant.totalStepsLimit)`，逐 step 执行 ACP 压缩、上下文限长、provider 流式生成与工具调用；生成后经过退化检测与持久化。插件在启动时由 `PluginManager` 扫描加载，启用后按助手 `enabledPlugins` 提供 `plugin__<id>__<tool>` 工具、提示词、事件、transformer 与 UI。
 
@@ -85,5 +86,5 @@ CI 定义在 `.github/workflows/build.yml`：
 - 注释只描述当前行为与约束，不写历史或设想
 - i18n 字符串放 `app/src/main/res/values*/strings.xml`；页面级 key 使用页面前缀（如 `setting_page_`）
 - 提交信息格式：`英文标签: 中文描述`，不写 scope
-- 发版：更新 `app/build.gradle.kts` 的 `versionCode` / `versionName`，提交后打 `vX.Y.Z` tag 并推送
+- 发版：更新 `app/build.gradle.kts` 的 `versionCode` / `versionName`，提交后打 `vX.Y.Z` tag 并推送；CI 构建并发布 GitHub Release，客户端 `UpdateChecker` 自动检查最新 Release
 - 修改插件系统时同步更新 `app/src/main/assets/skills/rikkahub-plugin/` 文档与示例

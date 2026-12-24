@@ -5,7 +5,7 @@ description: rikkahub 插件系统的架构、现有 API、写插件、导入/�
 
 # rikkahub-plugin — 插件系统说明与操作
 
-一句话：**写插件看 [API.md](API.md)，改宿主看 [REFERENCE.md](REFERENCE.md)**。截至 2026-12-24（分支 `feat/plugin-runtime-v1`）：已实现 JS 工具（text/image/document/video/audio 多 part，同步或 Promise 异步 execute）、CommonJS 多文件模块、提示词片段、事件钩子（on/off；14 种，含 app/屏幕/会话/user.message 全局事件）、定时器、`rikka.fetch`、`rikka.fetchStream`、`rikka.readAttachment`（读附件→base64，media 权限）、`rikka.files`（`save/begin` 落盘、`list()/read()` 读取，files 权限）、`rikka.session`（只读会话摘要/消息摘要分页/单条详情，session 权限）、`rikka.ai`（列服务商/模型、非流式 chat）、`rikka.assistants`（只读助手卡），storage、插件设置（含 model 类型）、输入/输出 transformer、消息注入（text 或 parts）与通知、按助手启用与插件管理页、直链视频/音频（part.metadata.headers）；另已接入 Kotlin/dex 插件（与 JS 对齐：工具/异步工具/提示词/事件/日志/storage/settings/定时器/fetch/fetchStream/transformer/notify/injectMessage/files/session/ai/assistants，示例 `hello_dex` 1.3.0）。UI 插件 v1/v2：`ui.pages`/`ui.toolCards` 本地静态页与工具卡（虚拟域 `https://plugin.rikkahub.local/<id>/ui/...` + `window.rikka` 同步桥 + 异步 Promise `fetch/readAttachment/files`）；新增原生入口 `ui.settingsEntries`（设置页入口）、`ui.inputActions`（输入框快捷按钮）。首次启动内置技能（grill-me/make-a-skill/rikkahub-plugin）与示例插件 `runtime_lab`（0.5.0）会在包内自动释放到 app 共享技能目录/插件目录（不自动启用）。
+一句话：**写插件看 [API.md](API.md)，改宿主看 [REFERENCE.md](REFERENCE.md)**。截至 2026-12-24（v3.0.0 / main）：已实现 JS 工具（text/image/document/video/audio 多 part，同步或 Promise 异步 execute）、CommonJS 多文件模块、提示词片段、事件钩子（on/off；14 种，含 app/屏幕/会话/user.message 全局事件）、定时器、`rikka.fetch`、`rikka.fetchStream`、`rikka.readAttachment`（读附件→base64，media 权限）、`rikka.files`（`save/begin` 落盘、`list()/read()` 读取，files 权限）、`rikka.session`（只读会话摘要/消息摘要分页/单条详情，session 权限）、`rikka.ai`（列服务商/模型、非流式 chat）、`rikka.assistants`（只读助手卡），storage、插件设置（含 model 类型）、输入/输出 transformer、消息注入（text 或 parts）与通知、按助手启用与插件管理页、直链视频/音频（part.metadata.headers）；另已接入 Kotlin/dex 插件（与 JS 对齐：工具/异步工具/提示词/事件/日志/storage/settings/定时器/fetch/fetchStream/transformer/notify/injectMessage/files/session/ai/assistants，示例 `hello_dex` 1.3.0）。UI 插件 v1/v2：`ui.pages`/`ui.toolCards` 本地静态页与工具卡（虚拟域 `https://plugin.rikkahub.local/<id>/ui/...` + `window.rikka` 同步桥 + 异步 Promise `fetch/readAttachment/files`）；新增原生入口 `ui.settingsEntries`（设置页入口）、`ui.inputActions`（输入框快捷按钮）。首次启动内置技能（grill-me/make-a-skill/rikkahub-plugin）与示例插件 `runtime_lab`（0.5.0）会在包内自动释放到 app 共享技能目录/插件目录（不自动启用）。
 
 ## 按需读
 
@@ -36,7 +36,7 @@ description: rikkahub 插件系统的架构、现有 API、写插件、导入/�
 
 ### C. 改插件系统本体
 
-1. 先读 REFERENCE.md 的源码地图；改代码流程（commit → push 分支 → CI → 下载 apk → 后台装包）走技能 `rikkahub-plus`。
+1. 先读 REFERENCE.md 的源码地图；改代码流程（commit → push main → CI → 下载 apk → 后台装包）走技能 `rikkahub-plus`。
 2. 新能力必须同时改：Kotlin 宿主（经 `PluginManager`/`PluginRuntime` 实现，按 `enabledPlugins` 过滤）、API.md、TEMPLATE/示例；能加单测就加。JS 与 Kotlin/dex 的入口分别是 `JsPluginRuntime`、`DexPluginRuntime`；纯 JS 示例不跑 CI。
    **完成判据**：CI 单测与 release 构建通过；新 API 在 API.md 有对应说明且示例可用。
 
