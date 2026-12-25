@@ -42,17 +42,6 @@ import java.time.ZonedDateTime
 import java.time.format.TextStyle
 import java.util.Locale
 
-/**
- * 清理 present_file 在 cache 目录留下的 shared_ 前缀缓存文件
- */
-private fun cleanupPresentFileCache(cacheDir: File) {
-    try {
-        cacheDir.listFiles()
-            ?.filter { it.name.startsWith("shared_") }
-            ?.forEach { it.delete() }
-    } catch (_: Exception) { }
-}
-
 @Serializable
 sealed class LocalToolOption {
     @Serializable
@@ -380,64 +369,40 @@ class LocalTools(
     val presentFileTool by lazy {
         Tool(
             name = "present_file",
-            description = "Show a file to the user via the system share sheet for saving, sending, or opening with another app.\n\n" +
-                "Use this tool to present screenshots, documents, or exported data.\n" +
-                "Opens the system share sheet so the user can choose how to handle the file.\n\n" +
-                "When to use:\n" +
-                "- Present a file for saving, sending, or opening with another app\n" +
-                "- Share screenshots, documents, or exported data\n\n" +
+            description = "Show a local file to the user as an inline file card in chat.\n\n" +
+                "Use this whenever the user should receive, download, save, or open a file you created or found " +
+                "(screenshots, documents, archives, APKs, exported data). The file card can be tapped to open, " +
+                "shared, or copied; do not print the file path as plain text instead.\n\n" +
                 "Args:\n" +
-                "- path: Absolute path to the file to present",
+                "- path: Absolute path to the local file (or file:// URI) to show as a file card",
             parameters = {
                 InputSchema.Obj(
                     properties = buildJsonObject {
                         put("path", buildJsonObject {
                             put("type", "string")
-                            put("description", "Absolute path to the file to present to the user")
+                            put("description", "Absolute path or file:// URI of the file to show to the user")
                         })
                     },
                     required = listOf("path"),
                 )
             },
             execute = {
-                val path = it.jsonObject["path"]?.jsonPrimitive?.content
+                val rawPath = it.jsonObject["path"]?.jsonPrimitive?.content?.trim()
                     ?: error("path is required")
+                val path = if (rawPath.startsWith("file://")) {
+                    android.net.Uri.parse(rawPath).path ?: rawPath
+                } else rawPath
                 val file = File(path)
                 if (!file.exists()) error("File not found: $path")
-                if (!file.canRead()) error("Cannot read file: $path")
-
-                // Copy to cache dir for FileProvider sharing
-                val cacheFile = File(context.cacheDir, "shared_" + file.name)
-                cacheFile.parentFile?.mkdirs()
-                file.copyTo(cacheFile, overwrite = true)
-
-                val uri = androidx.core.content.FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    cacheFile
+                if (file.isDirectory) error("Path is a directory: $path")
+                val fileName = file.name.ifBlank { path.substringAfterLast('/') }
+                listOf(
+                    UIMessagePart.Document(
+                        url = "file://" + file.absolutePath,
+                        fileName = fileName,
+                        mime = guessMimeType(fileName),
+                    )
                 )
-
-                val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = guessMimeType(file.name)
-                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(
-                    android.content.Intent.createChooser(intent, null).apply {
-                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-
-                // 清理旧缓存文件
-                cleanupPresentFileCache(context.cacheDir)
-
-                val payload = buildJsonObject {
-                    put("success", true)
-                    put("path", path)
-                    put("size", kotlinx.serialization.json.JsonPrimitive(file.length()))
-                }
-                listOf(UIMessagePart.Text(payload.toString()))
             }
         )
     }
@@ -480,7 +445,7 @@ class LocalTools(
         if (options.contains(LocalToolOption.AskUser)) {
             tools.add(askUserTool)
         }
-        if (options.contains(LocalToolOption.PresentFile)) {
+        if (options.contains(LocalToolOption.PresentFile) || options.contains(LocalToolOption.FileTools)) {
             tools.add(presentFileTool)
         }
         if (options.contains(LocalToolOption.ScreenTime)) {

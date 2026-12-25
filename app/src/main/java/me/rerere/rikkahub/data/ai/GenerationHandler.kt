@@ -160,7 +160,7 @@ class GenerationHandler(
         name.startsWith("clipboard") -> "🔧 剪贴板 → 正在操作..."
         name.startsWith("get_time") -> "🔧 时间 → 获取中..."
         name.startsWith("text_to_speech") -> "🔧 语音 → 正在朗读..."
-        name.startsWith("present_file") -> "🔧 文件 → 正在分享..."
+        name.startsWith("present_file") -> "🔧 文件 → 正在发送..."
         name.startsWith("eval_javascript") -> "🔧 JS → 正在执行..."
         name == "codemode" -> "🔧 脚本 → 正在按序调用工具..."
         name.startsWith("memory_") -> "🔧 记忆 → 正在处理..."

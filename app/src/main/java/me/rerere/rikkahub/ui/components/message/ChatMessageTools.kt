@@ -363,13 +363,14 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             val path = extractToolField(rawInput, "path")
                 ?: arguments.getStringContent("path") ?: ""
             if (tool.isExecuted) {
-                val size = content?.jsonObject?.get("size")?.jsonPrimitive?.longOrNull
-                val sizeStr = if (size != null) " (${formatToolSize(size)})" else ""
-                "分享 $path$sizeStr"
+                val fileName = tool.output.filterIsInstance<UIMessagePart.Document>()
+                    .firstOrNull()?.fileName
+                    ?: path.substringAfterLast('/')
+                if (fileName.isNotBlank()) "发送文件 $fileName" else "发送文件"
             } else if (path.isNotBlank()) {
-                "分享 $path"
+                "发送 $path"
             } else {
-                "分享文件..."
+                "发送文件..."
             }
         }
 
@@ -671,7 +672,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                         val sizeStr = if (size != null) " (${formatToolSize(size)})" else ""
                         if (path.isNotBlank()) {
                             Text(
-                                text = "已分享 $path$sizeStr",
+                                text = "已发送 $path$sizeStr",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
