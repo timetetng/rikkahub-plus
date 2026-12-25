@@ -21,6 +21,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
       # web 模块的 preBuild 会执行 `pnpm run build` 打包浏览器端界面（WebUI），必须先备好 Node + pnpm
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
@@ -41,8 +43,8 @@ jobs:
           python-version: '3.12'
       - name: Upgrade pip & setuptools (required for git+ packages)
         run: pip install --upgrade pip setuptools wheel
-      - name: Force full Python reinstall (auto-update all packages)
-        run: rm -rf app/build/python $HOME/.gradle/caches/chaquopy*
+      - name: Clear Python build output
+        run: rm -rf app/build/python
       - name: Pre-install setuptools for build
         run: pip install --upgrade pip setuptools wheel 2>&1 | tail -3
       - name: Write signing config
@@ -88,7 +90,7 @@ jobs:
         run: |
           chmod +x gradlew
           rm -rf app/build/python/  # 清理之前失败构建的脏缓存
-          ./gradlew assembleRelease --no-build-cache --stacktrace 2>&1 | tee build.log
+          ./gradlew assembleRelease --stacktrace 2>&1 | tee build.log
           exit ${PIPESTATUS[0]}
       - name: Upload build log
         uses: actions/upload-artifact@v4
@@ -104,7 +106,7 @@ jobs:
           path: app/build/outputs/apk/release/*arm64-v8a*.apk
 
       - name: Build sample dex plugin
-        run: ./gradlew :sample-dex-plugin:assembleDebug --no-build-cache --stacktrace
+        run: ./gradlew :sample-dex-plugin:assembleDebug --stacktrace
 
       - name: Upload sample dex plugin
         uses: actions/upload-artifact@v4
